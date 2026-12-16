@@ -6,8 +6,7 @@ An unofficial fan mod. Not affiliated with or endorsed by RUST LTD, RETUBED, or 
 
 ## Compatibility
 
-Built for **RETUBED 0.2.14**, game build **v200596** ("Update 2 - Patch 2"). Mods are tied to the RETUBED release:
-after a RETUBED update, use a Flick Pull release made for it.
+Built for **RETUBED 0.2.14**, game build **v200596** ("Update 2 - Patch 2").
 
 ## Installing
 
