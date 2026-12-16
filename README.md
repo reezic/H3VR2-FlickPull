@@ -64,4 +64,4 @@ under **Settings** on RETUBED's **Mods** page.
    powershell -ExecutionPolicy Bypass -File build.ps1 "<your RETUBED folder>"
    ```
 
-This makes `FlickPull.dll` and `Rezic-Flick_Pull-1.0.0.zip`. Rebuild after each RETUBED update.
+This makes `FlickPull.dll` and `Rezic-Flick_Pull-1.0.0.zip`.
