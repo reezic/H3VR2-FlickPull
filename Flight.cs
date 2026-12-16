@@ -205,9 +205,11 @@ namespace FlickPull
         }
 
         // ---------------------------------------------------------------------------------------------------------
-        // out of storage, with the game's own Remove. A stored gun has no physics body; the game builds it as the
-        // item leaves storage, so the launch waits for it. Nothing is unfrozen by force: an item that stays frozen
-        // goes straight to the hand instead (Snap), as the game's own distance grab would.
+        // out of storage, the game's own way: GridStorage.TryDistantGrab(slot) takes the stored item at that spot
+        // and gives back its Throwable, as for the game's own distance grab. (Only if that cannot be asked, the
+        // storage's Remove.) A stored gun has no physics body; the game builds it as the item leaves storage, so
+        // the launch waits for it. Nothing is unfrozen by force: an item that stays frozen goes straight to the
+        // hand instead (Snap), as the game's own distance grab would.
 
         void StartTakeOut(Hand h)
         {
@@ -215,10 +217,33 @@ namespace FlickPull
             h.stored = null;
             h.phase = Phase.TakingOut;
             h.takeOutAt = Time.unscaledTime;
-            try { st.inStorage.Remove(st); }
+            try
+            {
+                if (GameApi.CanTryDistantGrab && h.grid != null)
+                {
+                    Component given = GameApi.TryDistantGrab(h.grid, h.slot);
+                    if (given == null)
+                    {
+                        FlickPullPlugin.Log.LogInfo($"the game gave nothing from {h.grid.name} there; grab it by hand");
+                        h.Release();
+                        return;
+                    }
+                    // the game picks the stored item at that spot: use the one it gave
+                    var it = given.GetComponent<Interactable>();
+                    if (it == null) it = given.GetComponentInParent<Interactable>();
+                    if (it != null)
+                    {
+                        Interactable main = MainInteractable(it, it.GetComponentInParent<Rigidbody>());
+                        h.target = main != null ? main : it;
+                    }
+                    st = given.GetComponentInParent<Storable>() ?? st;
+                }
+                if (st != null && st.inStorage != null) st.inStorage.Remove(st);
+            }
             catch (Exception e)
             {
-                FlickPullPlugin.Log.LogWarning($"could not take {h.target.name} out of storage: {e.GetType().Name}: {e.Message}");
+                var inner = e is System.Reflection.TargetInvocationException t && t.InnerException != null ? t.InnerException : e;
+                FlickPullPlugin.Log.LogWarning($"could not take {h.target.name} out of storage: {inner.GetType().Name}: {inner.Message}");
                 h.Release();
                 return;
             }

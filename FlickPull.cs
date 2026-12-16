@@ -38,6 +38,7 @@ namespace FlickPull
             public Rigidbody body;                // null for a stored gun (it has no physics body in storage)
             public Collider[] colliders;
             public Storable stored;               // in a storage: taken out on the flick
+            public GridStorage grid;              // that storage
             public Vector3 slot;                  // where it is stored
             public bool snap;                     // the game allows it but it cannot fly (frozen): it goes straight to the hand
             public float lockedAt;
@@ -64,7 +65,7 @@ namespace FlickPull
             public void Release()
             {
                 phase = Phase.Idle;
-                target = null; body = null; colliders = null; stored = null; snap = false;
+                target = null; body = null; colliders = null; stored = null; grid = null; snap = false;
                 ready = false; caught = false; reportedMiss = false;
                 cand = null; nextSearch = 0f;
             }
@@ -75,6 +76,7 @@ namespace FlickPull
                 target = c?.main;
                 body = c?.body;
                 stored = c?.stored;
+                grid = c?.grid;
                 slot = c != null ? c.slot : default;
                 snap = c != null && c.snap;
             }

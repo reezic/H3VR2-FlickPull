@@ -1,5 +1,6 @@
-// What the hand points at: a cone search for items (loose ones, and stored ones in a GridStorage), the game's own
-// distance-grab rules where it has them (GameApi), Flick Pull's own rules where it does not, and line of sight.
+// What the hand points at: a cone search for items (loose ones, and stored ones in a GridStorage), filtered by the
+// game's own distance-grab rules (GameApi: only what the game's own grab could take), and line of sight with the
+// game's own blocking layers.
 //
 // Kept cheap: an idle hand searches 30 times a second, not every frame; colliders without a rigidbody (walls,
 // floors, shelves) are dropped before anything else; what a collider belongs to is cached for a second; a
@@ -102,7 +103,7 @@ namespace FlickPull
             {
                 Candidate c = ranked[i].c;
                 if (!Allowed(h, c, out string why)) { Skip(c.main, why); continue; }
-                if (!InSight(origin, c, out string blocker)) { Skip(c.main, "out of sight, blocked by " + blocker); continue; }
+                if (!InSight(origin, c, SightMaskFor(h.hand), out string blocker)) { Skip(c.main, "out of sight, blocked by " + blocker); continue; }
                 return c;
             }
             return null;
@@ -120,19 +121,22 @@ namespace FlickPull
             ranked.Add((score, c));
         }
 
-        // the game's own rules first; where it has none, Flick Pull's (loose and physical, or in storage)
+        // the game's own distance-grab rules: what its own grab could take, aimed at the same point
         bool Allowed(Hand h, Candidate c, out string why)
         {
             why = null;
             if (c.stored != null)
             {
-                if (GameApi.CanTakeOut(h.hand, c.grid, c.main) == false) { why = "the game does not allow taking it out from afar"; return false; }
+                if (GameApi.PlayerCanRemove(c.grid) == false) { why = "its storage does not let the player take items out"; return false; }
+                if (GameApi.CanDistantGrab(c.grid, c.slot) == false) { why = "the game's distance grab cannot take it out of its storage"; return false; }
                 return true;
             }
-            bool? game = GameApi.CanDistantGrab(h.hand, c.main);
-            if (game == false) { why = "the game's distance grab does not allow it"; return false; }
+            Component t = GameApi.Grabbable(c.main);
+            if (GameApi.DistantGrabbable(t) == false) { why = "not distance-grabbable in the game"; return false; }
+            if (GameApi.CanDistantGrab(t, c.body.worldCenterOfMass) == false) { why = "the game's distance grab does not allow it"; return false; }
+            // frozen in place: only if the game's own grab takes it while frozen, and then straight to the hand
             c.snap = c.body.isKinematic;
-            if (c.snap && game != true) { why = "kinematic (mounted or frozen)"; return false; }   // only if the game says yes
+            if (c.snap && GameApi.WhileKinematic(t) != true) { why = "kinematic (mounted or frozen)"; return false; }
             return true;
         }
 
@@ -206,6 +210,7 @@ namespace FlickPull
             {
                 Interactable main = MainInteractable(it, body);
                 if (main == null) why = GridOf(col, now) != null ? null : "no grab points";
+                else if (GameApi.Grabbable(main) == null) why = "the game's distance grab cannot take it (no Throwable)";
                 else c = new Candidate { main = main, body = body };
             }
             if (why != null) Skip(it, why);
@@ -330,25 +335,28 @@ namespace FlickPull
         // line of sight: a line reaches the item's centre, top or middle (a stored item: its slot); anything
         // touching the item (the shelf or table it rests on, the floor of its storage) is not in the way
 
-        bool InSight(Vector3 origin, Candidate c, out string blocker)
+        bool InSight(Vector3 origin, Candidate c, int mask, out string blocker)
         {
             blocker = null;
             if (c.stored != null || c.body == null)
-                return Clear(origin, c.slot, c.body, new Bounds(c.slot, Vector3.one * 0.15f), ref blocker);
+                return Clear(origin, c.slot, c.body, new Bounds(c.slot, Vector3.one * 0.15f), mask, ref blocker);
             Vector3 com = c.body.worldCenterOfMass;
             if (!c.Bounds(out Bounds b)) b = new Bounds(com, Vector3.zero);
             Vector3 top = b.center + Vector3.up * (b.extents.y * 0.8f);
-            return Clear(origin, com, c.body, b, ref blocker)
-                || Clear(origin, top, c.body, b, ref blocker)
-                || Clear(origin, b.center, c.body, b, ref blocker);
+            return Clear(origin, com, c.body, b, mask, ref blocker)
+                || Clear(origin, top, c.body, b, mask, ref blocker)
+                || Clear(origin, b.center, c.body, b, mask, ref blocker);
         }
 
-        bool Clear(Vector3 origin, Vector3 point, Rigidbody body, Bounds b, ref string blocker)
+        // the game's own distance-grab blocking layers; Flick Pull's guess if they cannot be read
+        static int SightMaskFor(InteractionHand hand) => GameApi.BlockingMask(hand) ?? SightMask;
+
+        bool Clear(Vector3 origin, Vector3 point, Rigidbody body, Bounds b, int mask, ref string blocker)
         {
             Vector3 d = point - origin;
             float len = d.magnitude;
             if (len < 0.01f) return true;
-            int n = Physics.RaycastNonAlloc(origin, d / len, rayHits, len, SightMask, QueryTriggerInteraction.Ignore);
+            int n = Physics.RaycastNonAlloc(origin, d / len, rayHits, len, mask, QueryTriggerInteraction.Ignore);
             for (int i = 0; i < n; i++)
             {
                 var col = rayHits[i].collider;
@@ -404,10 +412,13 @@ namespace FlickPull
                         + (OnPlayerOrEnemy(col.transform) ? ", on the player or an enemy" : "");
                     string why = main != null && body != null ? WhyNot(main, body, allowFrozen: false) : null;
                     if (why != null) what += ", " + why;
-                    if (main != null)
+                    var t = GameApi.Grabbable(main);
+                    if (t == null) what += ", not distance-grabbable (no Throwable)";
+                    else
                     {
-                        bool? game = GameApi.CanDistantGrab(h.hand, main);
-                        if (game != null) what += game.Value ? ", the game allows it" : ", the game does not allow it";
+                        if (GameApi.DistantGrabbable(t) == false) what += ", distantGrabbable off";
+                        bool? game = GameApi.CanDistantGrab(t, hit.point);
+                        if (game != null) what += game.Value ? ", the game's distance grab allows it" : ", the game's distance grab does not allow it";
                     }
                 }
                 lines.Add(what);
