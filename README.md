@@ -45,7 +45,7 @@ under **Settings** on RETUBED's **Mods** page.
 | Show Beam | On | The line from your hand to the targeted item. |
 | Sound | On | Plays the game's own distance-grab sound when an item is pulled. |
 | Max Mass (Mods page only) | 30 kg | Heavier items cannot be pulled. |
-| Debug Log (Mods page only) | Off | Writes to `LogOutput.log` why an item you point at cannot be pulled. |
+| Debug Log (Mods page only) | Off | Writes to `LogOutput.log` why an item you point at cannot be pulled, and what you are pointing at when you squeeze grip and nothing locks on. |
 
 ## Building
 

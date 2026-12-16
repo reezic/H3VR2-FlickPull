@@ -245,7 +245,12 @@ namespace FlickPull
                     Candidate c = FindTarget(h, origin, dir, out Vector3 center);
                     h.target = c?.main;
                     h.body = c?.body;
-                    if (h.target == null) { HideBeam(h); return; }
+                    if (h.target == null)
+                    {
+                        HideBeam(h);
+                        if (gripDown && FlickPullPlugin.DebugLog.Value) Probe(h, origin, dir);
+                        return;
+                    }
                     // grip already held (or squeezed now) locks on as soon as an item is in line
                     if (grip || gripDown)
                     {
@@ -419,6 +424,46 @@ namespace FlickPull
         {
             if (!FlickPullPlugin.DebugLog.Value || it == null || !debugged.Add(it.GetInstanceID())) return;
             FlickPullPlugin.Log.LogInfo($"cannot pull {it.name}: {why}");
+        }
+
+        float probedAt;
+
+        // Debug Log: grip squeezed with nothing locked on. Logs what the pointing line hits, on every layer,
+        // and why each of those things cannot be pulled
+        void Probe(Hand h, Vector3 origin, Vector3 dir)
+        {
+            if (Time.unscaledTime - probedAt < 0.5f) return;
+            probedAt = Time.unscaledTime;
+            float range = FlickPullPlugin.Range.Value;
+            var hits = Physics.SphereCastAll(origin, 0.05f, dir, range, Physics.AllLayers, QueryTriggerInteraction.Collide);
+            Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+            var lines = new List<string>();
+            int searchMask = h.hand.HoverMask.value | Physics.DefaultRaycastLayers;
+            foreach (var hit in hits)
+            {
+                var col = hit.collider;
+                if (col == null || col.GetComponentInParent<Player>() != null || col.GetComponentInParent<InteractionHand>() != null) continue;
+                var body = col.attachedRigidbody;
+                var it = col.GetComponentInParent<Interactable>();
+                string what = $"{col.name} at {hit.distance:F1} m, layer {LayerMask.LayerToName(col.gameObject.layer)}"
+                    + (col.isTrigger ? ", trigger" : "")
+                    + ((searchMask & (1 << col.gameObject.layer)) == 0 ? ", NOT on a searched layer" : "")
+                    + (body == null ? ", no rigidbody" : $", rigidbody {body.name}{(body.isKinematic ? " (kinematic)" : "")} {body.mass:F1} kg");
+                if (it == null) what += ", not an item";
+                else
+                {
+                    var main = MainInteractable(it, body);
+                    what += $", item {it.name}"
+                        + (main == null ? ", no grab points" : (main != it ? $" (grabs as {main.name})" : ""))
+                        + (OnPlayerOrEnemy(col.transform) ? ", on the player or an enemy" : "");
+                    string why = main != null && body != null ? WhyNot(main, body) : null;
+                    if (why != null) what += ", " + why;
+                }
+                lines.Add(what);
+                if (lines.Count >= 6) break;
+            }
+            FlickPullPlugin.Log.LogInfo($"{h.side} hand points at (nothing locked on): "
+                + (lines.Count > 0 ? "\n  " + string.Join("\n  ", lines) : "nothing within " + range.ToString("F0") + " m"));
         }
 
         string WhyNot(Interactable it, Rigidbody body)
