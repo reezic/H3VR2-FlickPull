@@ -16,28 +16,14 @@ Built for **RETUBED 0.2.14**, game build **v200596** ("Update 2 - Patch 2").
 
 ## What it does
 
-Flick Pull is a BepInEx 5 plugin for [RETUBED](https://github.com/TimBuckrue/RETUBED) (Hot Dogs, Horseshoes & Hand Grenades 2 on PC VR).
-It adds a point-and-flick pickup:
+Flick Pull lets you point at items and pull them toward you, similar to the gravity gloves in *Half-Life: Alyx*.
 
-1. Point an empty hand at a loose item. A thin beam shows the item you are aiming at, and the controller ticks.
-2. Squeeze and hold **grip** to lock on. You can also hold grip first and sweep your hand:
-   it locks on to the first item that comes into line, and moves to another item if you sweep onto it.
-3. While locking, the beam and the item turn from orange to green; when the item is **ready** they flash and the
-   controller pulses. Flicks before that do not count, so ordinary arm movement does not pull things by accident.
-4. **Flick your wrist** toward yourself: a quick snap back or up (twisting the wrist does not count). The flick
-   shapes the flight: pull straight back and the item comes straight at you; flick up and it lofts up and over into
-   your hand; flick to the side and it swings that way.
-5. Keep holding grip and you catch it (Auto-Catch). With Auto-Catch off, squeeze again as it arrives.
+1. **Point** an empty hand at an item.
+2. **Hold grip** to lock on. The item and beam fade from orange to green.
+3. **Flick your wrist** toward you. The item flies to your hand.
+4. If **Auto-Catch** is on, keep holding grip and you catch it. If it's off, squeeze grip again as it arrives.
 
-The game's own distance grab (hold **B / Y**, point, grip) still works. Flick Pull stays idle while B / Y is held, and
-while your hand is close enough to grab something normally. Items can also be pulled out of storage, such as
-bags and supply pods. Held items, items on your body or in your own storage, enemies and their gear, parts hinged
-to something else (lids, doors, levers) and items over the mass limit are never pulled.
-
-What can be pulled, and from how far, follows the game's own distance grab wherever Flick Pull can read its rules
-(if the game's range cannot be read, it reaches 5 m):
-it is meant to be as strong as the game's own grab, not stronger. Items the game allows but that cannot fly (frozen
-in place) go straight to your hand, as with the game's own grab. Two hands cannot pull the same item.
+Flick straight back for a direct pull, or flick up to lob it in an arc.
 
 ## Settings
 
