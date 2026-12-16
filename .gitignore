@@ -1,0 +1,5 @@
+# build output and local files
+*.dll
+*.pdb
+*.rsp
+*.zip

@@ -1,0 +1,684 @@
+// Flick Pull 1.0.0 by Rezic - a BepInEx 5 plugin for RETUBED (Hot Dogs, Horseshoes & Hand Grenades 2 on PC VR).
+//
+// Point an empty hand at a loose item, squeeze grip to lock on, then flick your wrist back toward yourself:
+// the item flies to your hand along an arc and is caught if you keep holding grip.
+//
+// It only uses the game's own assemblies (Footlong*.dll) and Unity. It does not touch RETUBED's own code
+// (PortTest.*), which is not a mod API. Settings: an in-game "Flick Pull" tab in the VendOS ConfiguR menu,
+// and the same values under Settings on RETUBED's Mods page (BepInEx config).
+//
+// The game's own distance grab (hold B / Y, point, grip) is left alone: Flick Pull is idle while B / Y is held.
+
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using BepInEx;
+using BepInEx.Configuration;
+using BepInEx.Logging;
+using Footlong;
+using Footlong.VendOS.UI;
+using UnityEngine;
+using UnityEngine.UI;
+using UnityEngine.XR;
+using ConfiguRApp = Footlong.VendOS.ConfiguR.ConfiguR;
+
+[assembly: System.Reflection.AssemblyCompany("Rezic")]
+[assembly: System.Reflection.AssemblyTitle("Flick Pull")]
+[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyDescription("Point at an item, squeeze grip, flick your wrist: the item flies to your hand.")]
+
+namespace FlickPull
+{
+    public enum Sensitivity { Low, Medium, High }
+
+    [BepInPlugin(Guid, "Flick Pull", "1.0.0")]
+    public sealed class FlickPullPlugin : BaseUnityPlugin
+    {
+        public const string Guid = "flickpull.retubed";
+
+        internal static ManualLogSource Log;
+        internal static ConfigEntry<bool> Enabled;
+        internal static ConfigEntry<float> Range;
+        internal static ConfigEntry<Sensitivity> FlickSensitivity;
+        internal static ConfigEntry<bool> AutoCatch;
+        internal static ConfigEntry<bool> ShowBeam;
+        internal static ConfigEntry<float> MaxMass;
+
+        void Awake()
+        {
+            Log = Logger;
+            Enabled = Config.Bind("General", "Enabled", true, "Point, squeeze grip, flick your wrist back: the item flies to your hand.");
+            Range = Config.Bind("General", "Pull Range", 8f,
+                new ConfigDescription("How far away items can be pulled from, in meters.", new AcceptableValueRange<float>(2f, 15f)));
+            FlickSensitivity = Config.Bind("General", "Flick Sensitivity", Sensitivity.Medium,
+                "How small a flick launches the item. High = the smallest flick.");
+            AutoCatch = Config.Bind("General", "Auto-Catch", true,
+                "Catch the item when it reaches your hand if grip is still held. Off: squeeze again to catch it yourself.");
+            ShowBeam = Config.Bind("General", "Show Beam", true, "Draw a thin line from your hand to the item you are pointing at.");
+            MaxMass = Config.Bind("Advanced", "Max Mass", 30f,
+                new ConfigDescription("Heavier items (kg) cannot be pulled.", new AcceptableValueRange<float>(1f, 200f)));
+
+            // its own object: some games hide or destroy the BepInEx manager object
+            var go = new GameObject("FlickPull");
+            DontDestroyOnLoad(go);
+            go.AddComponent<FlickPullBehaviour>();
+            go.AddComponent<FlickPullPage>();
+            Log.LogInfo("Flick Pull loaded.");
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
+    // The mechanic
+    // ------------------------------------------------------------------------------------------------------------
+    public sealed class FlickPullBehaviour : MonoBehaviour
+    {
+        const float ConeDegrees = 11f;          // how far off the pointing line an item can be picked
+        const float NearTolerance = 0.2f;       // or this close (m) to the line, for items near the hand
+        const float LoseLockDegrees = 40f;      // pointing this far away from a locked item lets it go
+        const float MinRange = 0.45f;           // nearer items are left to the game's own grab
+        const float CatchDistance = 0.14f;      // from the hand to the item's bounds
+        const float MaxLaunchSpeed = 25f;
+
+        // flick thresholds per sensitivity: hand speed toward the player (m/s), wrist turn (rad/s)
+        static readonly float[] FlickSpeed = { 1.5f, 1.0f, 0.7f };
+        static readonly float[] FlickTurn = { 9f, 6.5f, 4.5f };
+
+        enum Phase { Idle, Locked, Pulling }
+
+        sealed class Hand
+        {
+            public Footlong.Input.XRHand side;
+            public InteractionHand hand;
+            public Transform controller;          // tracked controller (HandTrackingDriver), for velocity
+            public Phase phase;
+            public Interactable target;
+            public Rigidbody body;
+            public Collider[] colliders;
+            public float lockedAt, launchedAt, flightTime;
+            public Vector3 gravity;
+            public bool hasLast;
+            public Vector3 lastPos;
+            public Quaternion lastRot;
+            public Vector3 velocity;              // world m/s, tracking space only (locomotion does not count)
+            public float turn;                    // rad/s
+            public LineRenderer beam;
+            public bool caught;
+
+            public void Release()
+            {
+                phase = Phase.Idle;
+                target = null;
+                body = null;
+                colliders = null;
+                caught = false;
+            }
+        }
+
+        readonly Hand left = new Hand { side = Footlong.Input.XRHand.Left };
+        readonly Hand right = new Hand { side = Footlong.Input.XRHand.Right };
+
+        // what a collider belongs to; null entry = not pullable (part of the player, an enemy, no item)
+        sealed class Candidate { public Interactable main; public Rigidbody body; }
+        readonly Dictionary<int, Candidate> cache = new Dictionary<int, Candidate>();
+        float cacheClearAt;
+
+        readonly Collider[] overlap = new Collider[256];
+        readonly RaycastHit[] rayHits = new RaycastHit[32];
+        readonly HashSet<Rigidbody> seen = new HashSet<Rigidbody>();
+        readonly List<(float score, Candidate c, Vector3 center)> ranked = new List<(float, Candidate, Vector3)>();
+
+        static readonly FieldInfo FDistanceLine = typeof(InteractionHand).GetField("distanceGrabLine", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        static readonly FieldInfo FLeftCtrl = typeof(HandTrackingDriver).GetField("leftController", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        static readonly FieldInfo FRightCtrl = typeof(HandTrackingDriver).GetField("rightController", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        static Func<bool> isPaused;
+        HandTrackingDriver driver;
+        bool warned;
+
+        void Update()
+        {
+            try { Step(); }
+            catch (Exception e)
+            {
+                ResetAll();
+                if (!warned) { warned = true; FlickPullPlugin.Log.LogWarning("Flick Pull: " + e); }
+            }
+        }
+
+        void FixedUpdate()
+        {
+            try
+            {
+                Steer(left);
+                Steer(right);
+            }
+            catch (Exception) { }
+        }
+
+        void ResetAll()
+        {
+            left.Release(); right.Release();
+            left.hasLast = right.hasLast = false;
+            HideBeam(left); HideBeam(right);
+        }
+
+        void Step()
+        {
+            Player player = null;
+            try { player = Singleton<Player>.I; } catch (Exception) { }
+            if (!FlickPullPlugin.Enabled.Value || player == null || Paused())
+            {
+                ResetAll();
+                return;
+            }
+            if (Time.unscaledTime > cacheClearAt) { cache.Clear(); cacheClearAt = Time.unscaledTime + 5f; }
+            if (driver == null) driver = FindFirstObjectByType<HandTrackingDriver>();
+
+            Transform head = player.Head != null ? player.Head : player.transform;
+            left.hand = player.LeftInteractionHand;
+            right.hand = player.RightInteractionHand;
+            StepHand(left, head);
+            StepHand(right, head);
+        }
+
+        void StepHand(Hand h, Transform head)
+        {
+            if (h.hand == null) { h.Release(); HideBeam(h); return; }
+            TrackMotion(h);
+
+            var input = Singleton<Footlong.Input>.I;
+            bool grip = input != null && input.GetButton(Footlong.Input.XRKeyCode.Grip, h.side);
+            bool gripDown = input != null && input.GetButtonDown(Footlong.Input.XRKeyCode.Grip, h.side);
+            bool gameDistanceGrab = input != null && input.GetButton(Footlong.Input.XRKeyCode.Secondary, h.side);
+
+            if (h.hand.IsHoldingSomething)
+            {
+                if (h.phase == Phase.Pulling && !h.caught && h.hand.HoldingInteractable == h.target)
+                    FlickPullPlugin.Log.LogInfo($"{h.side} hand caught {h.target.name}");
+                h.Release();
+                HideBeam(h);
+                return;
+            }
+
+            Transform aim = AimTransform(h.hand);
+            Vector3 origin = aim.position, dir = aim.forward;
+
+            switch (h.phase)
+            {
+                case Phase.Idle:
+                {
+                    // the game's own near grab and its B / Y distance grab come first
+                    if (gameDistanceGrab || h.hand.HoveringInteractable != null)
+                    {
+                        h.target = null;
+                        HideBeam(h);
+                        return;
+                    }
+                    var before = h.target;
+                    Candidate c = FindTarget(h, origin, dir, out Vector3 center);
+                    h.target = c?.main;
+                    h.body = c?.body;
+                    if (h.target == null) { HideBeam(h); return; }
+                    if (h.target != before) Haptic(h.side, 0.12f, 0.015f);
+                    DrawBeam(h, origin, center, locked: false);
+                    if (gripDown)
+                    {
+                        h.phase = Phase.Locked;
+                        h.lockedAt = Time.unscaledTime;
+                        h.colliders = h.body.GetComponentsInChildren<Collider>();
+                        Haptic(h.side, 0.35f, 0.03f);
+                    }
+                    break;
+                }
+                case Phase.Locked:
+                {
+                    if (!grip || !StillPullable(h.target, h.body)) { h.Release(); HideBeam(h); return; }
+                    Vector3 center = h.body.worldCenterOfMass;
+                    Vector3 to = center - origin;
+                    if (to.magnitude > FlickPullPlugin.Range.Value * 1.25f || Vector3.Angle(dir, to) > LoseLockDegrees)
+                    {
+                        h.Release(); HideBeam(h); return;
+                    }
+                    DrawBeam(h, origin, center, locked: true);
+                    if (Time.unscaledTime - h.lockedAt > 0.05f && Flicked(h, head.position, center))
+                        Launch(h);
+                    break;
+                }
+                case Phase.Pulling:
+                {
+                    HideBeam(h);
+                    if (h.body == null || h.target == null || h.target.IsBeingHeld
+                        || Time.time - h.launchedAt > h.flightTime + 0.4f)
+                    {
+                        h.Release();
+                        return;
+                    }
+                    if (grip && FlickPullPlugin.AutoCatch.Value && !h.caught && DistanceToItem(h, h.hand.transform.position) < CatchDistance)
+                        Catch(h);
+                    break;
+                }
+            }
+        }
+
+        // ---- aiming and targets
+
+        static Transform AimTransform(InteractionHand hand)
+        {
+            // the game's own distance-grab line points the way the hand points; else the hand itself
+            try
+            {
+                if (FDistanceLine?.GetValue(hand) is LineRenderer line && line != null) return line.transform;
+            }
+            catch (Exception) { }
+            return hand.transform;
+        }
+
+        Candidate FindTarget(Hand h, Vector3 origin, Vector3 dir, out Vector3 bestCenter)
+        {
+            bestCenter = default;
+            float range = FlickPullPlugin.Range.Value;
+            int mask = h.hand.HoverMask.value;
+            if (mask == 0) mask = Physics.DefaultRaycastLayers;
+            float radius = Mathf.Min(range * Mathf.Tan(ConeDegrees * Mathf.Deg2Rad), 1.5f);
+            int n = Physics.OverlapCapsuleNonAlloc(origin + dir * MinRange, origin + dir * range, radius, overlap, mask, QueryTriggerInteraction.Ignore);
+
+            ranked.Clear();
+            seen.Clear();
+            for (int i = 0; i < n; i++)
+            {
+                Candidate c = Resolve(overlap[i]);
+                if (c == null || !seen.Add(c.body) || !StillPullable(c.main, c.body)) continue;
+                Vector3 center = c.body.worldCenterOfMass;
+                Vector3 to = center - origin;
+                float dist = to.magnitude;
+                if (dist < MinRange || dist > range) continue;
+                float angle = Vector3.Angle(dir, to);
+                float offLine = Vector3.Cross(dir, to).magnitude;
+                if (angle > ConeDegrees && offLine > NearTolerance) continue;
+                float score = angle + dist * 0.8f;
+                if (c.main == h.target) score -= 3f;      // keep the current target unless another is clearly better
+                ranked.Add((score, c, center));
+            }
+            ranked.Sort((a, b) => a.score.CompareTo(b.score));
+            for (int i = 0; i < ranked.Count && i < 4; i++)
+            {
+                if (!InSight(origin, ranked[i].center, ranked[i].c.body)) continue;
+                bestCenter = ranked[i].center;
+                return ranked[i].c;
+            }
+            return null;
+        }
+
+        Candidate Resolve(Collider col)
+        {
+            if (col == null) return null;
+            int id = col.GetInstanceID();
+            if (cache.TryGetValue(id, out Candidate known)) return known;
+            Candidate c = null;
+            Rigidbody body = col.attachedRigidbody;
+            Interactable it = col.GetComponentInParent<Interactable>();
+            if (body != null && it != null && !OnPlayerOrEnemy(col.transform))
+            {
+                Interactable root = (object)it.Root as Interactable;
+                if (root == null) root = it;
+                Interactable main = root.throwable != null ? root : null;
+                if (main == null)
+                    foreach (var x in root.GetComponentsInChildren<Interactable>(true))
+                        if (x.throwable != null) { main = x; break; }
+                if (main == null && it.throwable != null) main = it;
+                if (main != null && main.GrabPoints != null && main.GrabPoints.Count > 0)
+                    c = new Candidate { main = main, body = body };
+            }
+            cache[id] = c;
+            return c;
+        }
+
+        static bool OnPlayerOrEnemy(Transform t)
+        {
+            if (t.GetComponentInParent<Player>() != null || t.GetComponentInParent<InteractionHand>() != null) return true;
+            for (Transform p = t; p != null; p = p.parent)
+                foreach (var comp in p.GetComponents<Component>())
+                    if (comp != null && comp.GetType().Name.StartsWith("Sosig", StringComparison.Ordinal)) return true;
+            return false;
+        }
+
+        static bool StillPullable(Interactable it, Rigidbody body)
+        {
+            return it != null && body != null && it.isActiveAndEnabled && !it.IsBeingHeld
+                && !body.isKinematic && body.mass <= FlickPullPlugin.MaxMass.Value;
+        }
+
+        bool InSight(Vector3 origin, Vector3 center, Rigidbody body)
+        {
+            Vector3 d = center - origin;
+            float len = d.magnitude;
+            if (len < 0.01f) return true;
+            int n = Physics.RaycastNonAlloc(origin, d / len, rayHits, len, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < n; i++)
+            {
+                var col = rayHits[i].collider;
+                if (col == null || col.attachedRigidbody == body) continue;
+                if (col.GetComponentInParent<Player>() != null || col.GetComponentInParent<InteractionHand>() != null
+                    || col.GetComponentInParent<HandCollider>() != null) continue;
+                return false;
+            }
+            return true;
+        }
+
+        // ---- the flick
+
+        void TrackMotion(Hand h)
+        {
+            if (h.controller == null && driver != null)
+            {
+                try { h.controller = (h.side == Footlong.Input.XRHand.Left ? FLeftCtrl : FRightCtrl)?.GetValue(driver) as Transform; }
+                catch (Exception) { }
+            }
+            Transform t = h.controller != null ? h.controller : h.hand.transform;
+            // positions in the tracking space (the controller's parent), so walking, turning and teleporting do not count
+            Transform space = t.parent;
+            Vector3 pos = space != null ? space.InverseTransformPoint(t.position) : t.position;
+            Quaternion rot = space != null ? Quaternion.Inverse(space.rotation) * t.rotation : t.rotation;
+            float dt = Time.unscaledDeltaTime;
+            if (h.hasLast && dt > 1e-4f && dt < 0.1f)
+            {
+                Vector3 v = (pos - h.lastPos) / dt;
+                if (v.magnitude < 12f)
+                {
+                    Vector3 world = space != null ? space.TransformVector(v) : v;
+                    h.velocity = Vector3.Lerp(h.velocity, world, 0.6f);
+                }
+                Quaternion delta = rot * Quaternion.Inverse(h.lastRot);
+                delta.ToAngleAxis(out float deg, out _);
+                if (deg > 180f) deg = 360f - deg;
+                h.turn = Mathf.Lerp(h.turn, deg * Mathf.Deg2Rad / dt, 0.6f);
+            }
+            else
+            {
+                h.velocity = Vector3.zero;
+                h.turn = 0f;
+            }
+            h.lastPos = pos;
+            h.lastRot = rot;
+            h.hasLast = true;
+        }
+
+        static bool Flicked(Hand h, Vector3 headPos, Vector3 itemPos)
+        {
+            int s = Mathf.Clamp((int)FlickPullPlugin.FlickSensitivity.Value, 0, 2);
+            Vector3 toward = headPos - itemPos;
+            toward.y = 0f;
+            toward = toward.sqrMagnitude > 1e-4f ? toward.normalized : Vector3.zero;
+            float back = Mathf.Max(0f, Vector3.Dot(h.velocity, toward));
+            float up = Mathf.Max(0f, h.velocity.y);
+            float score = back + up * 0.6f;
+            return score > FlickSpeed[s] || (h.turn > FlickTurn[s] && score > 0.3f);
+        }
+
+        // ---- the flight
+
+        void Launch(Hand h)
+        {
+            Rigidbody b = h.body;
+            Vector3 from = b.worldCenterOfMass;
+            Vector3 to = h.hand.transform.position + Vector3.up * 0.05f;
+            float dist = Vector3.Distance(from, to);
+            h.flightTime = Mathf.Clamp(0.4f + dist * 0.05f, 0.45f, 1.0f);
+            h.gravity = b.useGravity ? Physics.gravity : Vector3.zero;
+            Vector3 v = Ballistic(from, to, h.flightTime, h.gravity);
+            b.WakeUp();
+            b.linearVelocity = v;
+            b.angularVelocity *= 0.1f;
+            h.launchedAt = Time.time;
+            h.phase = Phase.Pulling;
+            h.caught = false;
+            Haptic(h.side, 0.6f, 0.06f);
+            FlickPullPlugin.Log.LogInfo($"{h.side} hand pulls {h.target.name} from {dist:F1} m ({h.flightTime:F2} s)");
+        }
+
+        static Vector3 Ballistic(Vector3 from, Vector3 to, float t, Vector3 g)
+        {
+            Vector3 v = (to - from) / t - 0.5f * g * t;
+            return Vector3.ClampMagnitude(v, MaxLaunchSpeed);
+        }
+
+        // keeps the item on course for the hand as it moves; the last bit of the flight is left alone
+        void Steer(Hand h)
+        {
+            if (h.phase != Phase.Pulling || h.body == null || h.hand == null || h.caught) return;
+            float remaining = h.flightTime - (Time.time - h.launchedAt);
+            if (remaining < 0.08f) return;
+            Vector3 to = h.hand.transform.position + Vector3.up * 0.05f;
+            Vector3 want = Ballistic(h.body.worldCenterOfMass, to, remaining, h.gravity);
+            h.body.linearVelocity = Vector3.Lerp(h.body.linearVelocity, want, 0.15f);
+        }
+
+        float DistanceToItem(Hand h, Vector3 p)
+        {
+            float best = Vector3.Distance(p, h.body.worldCenterOfMass);
+            if (h.colliders != null)
+                foreach (var c in h.colliders)
+                    if (c != null && c.enabled) best = Mathf.Min(best, Vector3.Distance(p, c.bounds.ClosestPoint(p)));
+            return best;
+        }
+
+        void Catch(Hand h)
+        {
+            GrabPoint best = null;
+            float bestDist = float.MaxValue;
+            Vector3 p = h.hand.transform.position;
+            foreach (GrabPoint gp in h.target.GrabPoints)
+            {
+                if (gp == null) continue;
+                float d = (gp.transform.position - p).sqrMagnitude;
+                if (d < bestDist) { bestDist = d; best = gp; }
+            }
+            h.caught = true;
+            try
+            {
+                h.body.linearVelocity = h.velocity;
+                h.body.angularVelocity = Vector3.zero;
+                h.hand.ForceGrab(h.target, best, InteractionHand.GrabInput.Grip);
+                Haptic(h.side, 0.5f, 0.04f);
+            }
+            catch (Exception e)
+            {
+                // leave it in the air: the player can still grab it the normal way
+                FlickPullPlugin.Log.LogWarning($"catch failed ({e.GetType().Name}: {e.Message}); grab it by hand");
+            }
+        }
+
+        // ---- feedback
+
+        void DrawBeam(Hand h, Vector3 from, Vector3 to, bool locked)
+        {
+            if (!FlickPullPlugin.ShowBeam.Value) { HideBeam(h); return; }
+            if (h.beam == null)
+            {
+                h.beam = MakeBeam(h.hand);
+                if (h.beam == null) return;
+            }
+            h.beam.enabled = true;
+            h.beam.SetPosition(0, from);
+            h.beam.SetPosition(1, to);
+            float w = locked ? 0.006f : 0.0025f;
+            h.beam.startWidth = w;
+            h.beam.endWidth = w * 0.5f;
+            var c = locked ? new Color(1f, 0.75f, 0.3f, 0.9f) : new Color(1f, 1f, 1f, 0.35f);
+            h.beam.startColor = c;
+            h.beam.endColor = new Color(c.r, c.g, c.b, c.a * 0.4f);
+        }
+
+        static void HideBeam(Hand h)
+        {
+            if (h.beam != null) h.beam.enabled = false;
+        }
+
+        LineRenderer MakeBeam(InteractionHand hand)
+        {
+            // the game's own distance-grab line material, so it is drawn by a shader the build has
+            Material mat = null;
+            int layer = 0;
+            try
+            {
+                if (FDistanceLine?.GetValue(hand) is LineRenderer line && line != null)
+                {
+                    mat = line.sharedMaterial;
+                    layer = line.gameObject.layer;
+                }
+            }
+            catch (Exception) { }
+            if (mat == null)
+            {
+                var sh = Shader.Find("Sprites/Default");
+                if (sh != null) mat = new Material(sh);
+            }
+            if (mat == null) return null;
+            var go = new GameObject("FlickPull.Beam");
+            go.layer = layer;
+            DontDestroyOnLoad(go);
+            var lr = go.AddComponent<LineRenderer>();
+            lr.sharedMaterial = mat;
+            lr.positionCount = 2;
+            lr.useWorldSpace = true;
+            lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            lr.receiveShadows = false;
+            lr.numCapVertices = 2;
+            lr.enabled = false;
+            return lr;
+        }
+
+        static void Haptic(Footlong.Input.XRHand side, float amplitude, float seconds)
+        {
+            try
+            {
+                var d = InputDevices.GetDeviceAtXRNode(side == Footlong.Input.XRHand.Left ? XRNode.LeftHand : XRNode.RightHand);
+                if (d.isValid) d.SendHapticImpulse(0u, amplitude, seconds);
+            }
+            catch (Exception) { }
+        }
+
+        static bool Paused()
+        {
+            if (isPaused == null)
+            {
+                isPaused = () => false;
+                foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    if (!asm.GetName().Name.StartsWith("Footlong", StringComparison.Ordinal)) continue;
+                    Type t = null;
+                    try { foreach (var x in asm.GetTypes()) if (x.Name == "Pause") { t = x; break; } }
+                    catch (ReflectionTypeLoadException e) { foreach (var x in e.Types) if (x != null && x.Name == "Pause") { t = x; break; } }
+                    if (t == null) continue;
+                    var prop = t.GetProperty("IsPaused", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                    var field = t.GetField("IsPaused", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                    if (prop != null) isPaused = () => (bool)prop.GetValue(null);
+                    else if (field != null) isPaused = () => (bool)field.GetValue(null);
+                    break;
+                }
+            }
+            try { return isPaused(); } catch (Exception) { return false; }
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
+    // The in-game settings tab (VendOS > ConfiguR), built with the game's own row prefabs through RETUBED's
+    // ConfiguR.PortPagesRequested hook. If a RETUBED version lacks the hook, the settings stay on the Mods page.
+    // ------------------------------------------------------------------------------------------------------------
+    public sealed class FlickPullPage : MonoBehaviour
+    {
+        const string Key = "flickpull";
+        const string Title = "Flick Pull";
+        static readonly string[] SensitivityLabels = { "Low", "Medium", "High" };
+        const float DisabledAlpha = 0.35f;
+        static readonly FieldInfo ValueText = typeof(FreeVendOSSlider).GetField("_valueText", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+
+        readonly List<Component> dependents = new List<Component>();
+
+        IEnumerator Start()
+        {
+            // subscribe after RETUBED's own pages have subscribed, so this tab comes after theirs
+            yield return null;
+            yield return null;
+            try
+            {
+                ConfiguRApp.PortPagesRequested += Build;
+            }
+            catch (Exception e)
+            {
+                FlickPullPlugin.Log.LogInfo("no in-game settings tab (settings are on the Mods page): " + e.Message);
+            }
+        }
+
+        void Build(ConfiguRApp c)
+        {
+            dependents.RemoveAll(x => x == null);
+            c.PortAddPage(Key, Title);
+
+            var on = c.PortAddRow(Key, c.PortTogglePrefab);
+            on.SetValues("Flick Pull", "Off", "On", () => FlickPullPlugin.Enabled.Value ? 1f : 0f);
+            on.OnChange.AddListener(v =>
+            {
+                if (FlickPullPlugin.Enabled.Value == v) return;
+                FlickPullPlugin.Enabled.Value = v;
+                UpdateStates();
+            });
+
+            var range = c.PortAddRow(Key, c.PortFreeSliderPrefab);
+            range.RoundToInt = true;
+            range.SetOptions("Pull Range (m)", 2f, 15f, () => Mathf.Round(FlickPullPlugin.Range.Value));
+            NudgeValueText(range);
+            range.OnChange.AddListener(v =>
+            {
+                float x = Mathf.Round(v);
+                if (!Mathf.Approximately(FlickPullPlugin.Range.Value, x)) FlickPullPlugin.Range.Value = x;
+            });
+
+            var sens = c.PortAddRow(Key, c.PortFixedSliderPrefab);
+            sens.SetOptions("Flick Sensitivity", SensitivityLabels, () => (int)FlickPullPlugin.FlickSensitivity.Value);
+            sens.OnChange.AddListener(i =>
+            {
+                var s = (Sensitivity)Mathf.Clamp(i, 0, 2);
+                if (FlickPullPlugin.FlickSensitivity.Value != s) FlickPullPlugin.FlickSensitivity.Value = s;
+            });
+
+            var autoCatch = c.PortAddRow(Key, c.PortTogglePrefab);
+            autoCatch.SetValues("Auto-Catch", "Off", "On", () => FlickPullPlugin.AutoCatch.Value ? 1f : 0f);
+            autoCatch.OnChange.AddListener(v => { if (FlickPullPlugin.AutoCatch.Value != v) FlickPullPlugin.AutoCatch.Value = v; });
+
+            var beam = c.PortAddRow(Key, c.PortTogglePrefab);
+            beam.SetValues("Show Beam", "Off", "On", () => FlickPullPlugin.ShowBeam.Value ? 1f : 0f);
+            beam.OnChange.AddListener(v => { if (FlickPullPlugin.ShowBeam.Value != v) FlickPullPlugin.ShowBeam.Value = v; });
+
+            dependents.Add(range);
+            dependents.Add(sens);
+            dependents.Add(autoCatch);
+            dependents.Add(beam);
+            UpdateStates();
+        }
+
+        // FreeVendOSSlider writes its number only on a value change: make one so the row shows the setting
+        static void NudgeValueText(FreeVendOSSlider r)
+        {
+            var slider = r.GetComponentInChildren<Slider>(true);
+            if (slider == null) return;
+            float v = slider.value;
+            slider.SetValueWithoutNotify(v >= slider.maxValue ? v - 1f : v + 1f);
+            slider.value = v;
+        }
+
+        void UpdateStates()
+        {
+            bool on = FlickPullPlugin.Enabled.Value;
+            foreach (var row in dependents)
+            {
+                if (row == null) continue;
+                var g = row.GetComponent<CanvasGroup>();
+                if (g == null) g = row.gameObject.AddComponent<CanvasGroup>();
+                g.interactable = on;
+                g.blocksRaycasts = on;
+                g.alpha = on ? 1f : DisabledAlpha;
+            }
+        }
+    }
+}
