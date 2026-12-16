@@ -15,6 +15,8 @@ namespace FlickPull
         const string Key = "flickpull";
         const string Title = "Flick Pull";
         static readonly string[] SensitivityLabels = { "Low", "Medium", "High" };
+        static readonly float[] LockTimes = { 0.05f, 0.1f, 0.15f, 0.2f, 0.3f };
+        static readonly string[] LockTimeLabels = { "0.05 s", "0.1 s", "0.15 s", "0.2 s", "0.3 s" };
         const float DisabledAlpha = 0.35f;
 
         readonly List<Component> dependents = new List<Component>();
@@ -57,6 +59,14 @@ namespace FlickPull
                 if (FlickPullPlugin.FlickSensitivity.Value != s) FlickPullPlugin.FlickSensitivity.Value = s;
             });
 
+            var lockTime = c.PortAddRow(Key, c.PortFixedSliderPrefab);
+            lockTime.SetOptions("Lock Time", LockTimeLabels, () => NearestLockTime(FlickPullPlugin.LockTime.Value));
+            lockTime.OnChange.AddListener(i =>
+            {
+                float v = LockTimes[Mathf.Clamp(i, 0, LockTimes.Length - 1)];
+                if (!Mathf.Approximately(FlickPullPlugin.LockTime.Value, v)) FlickPullPlugin.LockTime.Value = v;
+            });
+
             var autoCatch = c.PortAddRow(Key, c.PortTogglePrefab);
             autoCatch.SetValues("Auto-Catch", "Off", "On", () => FlickPullPlugin.AutoCatch.Value ? 1f : 0f);
             autoCatch.OnChange.AddListener(v => { if (FlickPullPlugin.AutoCatch.Value != v) FlickPullPlugin.AutoCatch.Value = v; });
@@ -70,10 +80,19 @@ namespace FlickPull
             sound.OnChange.AddListener(v => { if (FlickPullPlugin.Sound.Value != v) FlickPullPlugin.Sound.Value = v; });
 
             dependents.Add(sens);
+            dependents.Add(lockTime);
             dependents.Add(autoCatch);
             dependents.Add(beam);
             dependents.Add(sound);
             UpdateStates();
+        }
+
+        static int NearestLockTime(float v)
+        {
+            int best = 0;
+            for (int i = 1; i < LockTimes.Length; i++)
+                if (Mathf.Abs(LockTimes[i] - v) < Mathf.Abs(LockTimes[best] - v)) best = i;
+            return best;
         }
 
         void UpdateStates()

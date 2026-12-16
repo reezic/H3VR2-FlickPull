@@ -15,7 +15,8 @@ namespace FlickPull
         const float NearTolerance = 0.2f;       // or this close (m) to the line, for items near the hand
         const float LoseLockDegrees = 40f;      // pointing this far away from a locked item lets it go
         const float MinRange = 0.45f;           // nearer items are left to the game's own grab
-        const float ReadyDelay = 0.15f;         // held on a target this long before a flick counts (no accidental pulls)
+        // held on a target this long before a flick counts (no accidental pulls): the Lock Time setting
+        static float ReadyDelay => Mathf.Clamp(FlickPullPlugin.LockTime.Value, 0.05f, 0.5f);
         const float EarlyFlick = 0.15f;         // a flick this soon before ready still counts, the moment it is ready
         const float SteadySpeed = 0.6f;         // m/s: a hand moving faster than this is flicking, not re-aiming
         const float SteadyPitch = 3f;           // rad/s, likewise for the wrist

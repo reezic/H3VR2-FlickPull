@@ -48,6 +48,7 @@ under **Settings** on RETUBED's **Mods** page.
 |---|---|---|
 | Flick Pull | On | Turns the mechanic on or off. |
 | Flick Sensitivity | Medium | How small a flick launches the item. High = the smallest flick. |
+| Lock Time | 0.15 s | How long an item must stay locked before a flick pulls it. The beam fades from orange to green meanwhile. In-game: 0.05 to 0.3 s; on the Mods page any value from 0.05 to 0.5 s. |
 | Auto-Catch | On | Catch the item automatically if grip is still held when it arrives. |
 | Show Beam | On | The line from your hand to the targeted item. |
 | Sound | On | Plays the game's own distance-grab sound when an item is pulled. |

@@ -32,6 +32,7 @@ namespace FlickPull
         internal static ManualLogSource Log;
         internal static ConfigEntry<bool> Enabled;
         internal static ConfigEntry<Sensitivity> FlickSensitivity;
+        internal static ConfigEntry<float> LockTime;
         internal static ConfigEntry<bool> AutoCatch;
         internal static ConfigEntry<bool> ShowBeam;
         internal static ConfigEntry<bool> Sound;
@@ -44,6 +45,9 @@ namespace FlickPull
             Enabled = Config.Bind("General", "Enabled", true, "Point, squeeze grip, flick your wrist back: the item flies to your hand.");
             FlickSensitivity = Config.Bind("General", "Flick Sensitivity", Sensitivity.Medium,
                 "How small a flick launches the item. High = the smallest flick.");
+            LockTime = Config.Bind("General", "Lock Time", 0.15f,
+                new ConfigDescription("Seconds an item must stay locked before a flick pulls it (the beam turns from orange to green meanwhile).",
+                    new AcceptableValueRange<float>(0.05f, 0.5f)));
             AutoCatch = Config.Bind("General", "Auto-Catch", true,
                 "Catch the item when it reaches your hand if grip is still held. Off: squeeze again to catch it yourself.");
             ShowBeam = Config.Bind("General", "Show Beam", true, "Draw a line to the item you are pointing at: orange to green while locking, green when ready to pull.");
