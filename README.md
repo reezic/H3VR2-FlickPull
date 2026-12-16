@@ -21,8 +21,10 @@ Flick Pull is a BepInEx 5 plugin for [RETUBED](https://github.com/TimBuckrue/RET
 It adds a point-and-flick pickup:
 
 1. Point an empty hand at a loose item. A thin beam shows the item you are aiming at, and the controller ticks.
-2. Squeeze and hold **grip** to lock on. The beam turns orange.
-3. **Flick your wrist** back or up toward yourself. The item flies to your hand along an arc.
+2. Squeeze and hold **grip** to lock on. The beam turns orange. You can also hold grip first and sweep your hand:
+   it locks on to the first item that comes into line, and moves to another item if you sweep onto it.
+3. **Flick your wrist** toward yourself. The flick shapes the flight: pull straight back and the item comes
+   straight at you; flick up and it lofts up and over into your hand; flick to the side and it swings that way.
 4. Keep holding grip and you catch it (Auto-Catch). With Auto-Catch off, squeeze again as it arrives.
 
 The game's own distance grab (hold **B / Y**, point, grip) still works. Flick Pull stays idle while B / Y is held, and
@@ -42,6 +44,7 @@ under **Settings** on RETUBED's **Mods** page.
 | Auto-Catch | On | Catch the item automatically if grip is still held when it arrives. |
 | Show Beam | On | The line from your hand to the targeted item. |
 | Max Mass (Mods page only) | 30 kg | Heavier items cannot be pulled. |
+| Debug Log (Mods page only) | Off | Writes to `LogOutput.log` why an item you point at cannot be pulled. |
 
 ## Building
 

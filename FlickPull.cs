@@ -44,6 +44,7 @@ namespace FlickPull
         internal static ConfigEntry<bool> AutoCatch;
         internal static ConfigEntry<bool> ShowBeam;
         internal static ConfigEntry<float> MaxMass;
+        internal static ConfigEntry<bool> DebugLog;
 
         void Awake()
         {
@@ -58,6 +59,8 @@ namespace FlickPull
             ShowBeam = Config.Bind("General", "Show Beam", true, "Draw a thin line from your hand to the item you are pointing at.");
             MaxMass = Config.Bind("Advanced", "Max Mass", 30f,
                 new ConfigDescription("Heavier items (kg) cannot be pulled.", new AcceptableValueRange<float>(1f, 200f)));
+            DebugLog = Config.Bind("Advanced", "Debug Log", false,
+                "Write to LogOutput.log why items you point at cannot be pulled (once per item).");
 
             // its own object: some games hide or destroy the BepInEx manager object
             var go = new GameObject("FlickPull");
@@ -79,6 +82,7 @@ namespace FlickPull
         const float MinRange = 0.45f;           // nearer items are left to the game's own grab
         const float CatchDistance = 0.14f;      // from the hand to the item's bounds
         const float MaxLaunchSpeed = 25f;
+        const float MaxSwing = 7f;              // m/s of flick-shaped sideways or upward launch
 
         // flick thresholds per sensitivity: hand speed toward the player (m/s), wrist turn (rad/s)
         static readonly float[] FlickSpeed = { 1.5f, 1.0f, 0.7f };
@@ -97,6 +101,7 @@ namespace FlickPull
             public Collider[] colliders;
             public float lockedAt, launchedAt, flightTime;
             public Vector3 gravity;
+            public Vector3 bend;                  // extra pull that turns the flick-shaped launch back into the hand
             public bool hasLast;
             public Vector3 lastPos;
             public Quaternion lastRot;
@@ -123,7 +128,7 @@ namespace FlickPull
         readonly Dictionary<int, Candidate> cache = new Dictionary<int, Candidate>();
         float cacheClearAt;
 
-        readonly Collider[] overlap = new Collider[256];
+        readonly Collider[] overlap = new Collider[512];
         readonly RaycastHit[] rayHits = new RaycastHit[32];
         readonly HashSet<Rigidbody> seen = new HashSet<Rigidbody>();
         readonly List<(float score, Candidate c, Vector3 center)> ranked = new List<(float, Candidate, Vector3)>();
@@ -219,15 +224,15 @@ namespace FlickPull
                     h.target = c?.main;
                     h.body = c?.body;
                     if (h.target == null) { HideBeam(h); return; }
+                    // grip already held (or squeezed now) locks on as soon as an item is in line
+                    if (grip || gripDown)
+                    {
+                        Lock(h);
+                        DrawBeam(h, origin, center, locked: true);
+                        return;
+                    }
                     if (h.target != before) Haptic(h.side, 0.12f, 0.015f);
                     DrawBeam(h, origin, center, locked: false);
-                    if (gripDown)
-                    {
-                        h.phase = Phase.Locked;
-                        h.lockedAt = Time.unscaledTime;
-                        h.colliders = h.body.GetComponentsInChildren<Collider>();
-                        Haptic(h.side, 0.35f, 0.03f);
-                    }
                     break;
                 }
                 case Phase.Locked:
@@ -235,7 +240,21 @@ namespace FlickPull
                     if (!grip || !StillPullable(h.target, h.body)) { h.Release(); HideBeam(h); return; }
                     Vector3 center = h.body.worldCenterOfMass;
                     Vector3 to = center - origin;
-                    if (to.magnitude > FlickPullPlugin.Range.Value * 1.25f || Vector3.Angle(dir, to) > LoseLockDegrees)
+                    float angle = Vector3.Angle(dir, to);
+                    // before the flick, sweeping onto another item moves the lock to it
+                    if (angle > ConeDegrees * 1.6f && Time.unscaledTime - h.lockedAt > 0.1f)
+                    {
+                        Candidate c = FindTarget(h, origin, dir, out Vector3 other);
+                        if (c != null && c.main != h.target)
+                        {
+                            h.target = c.main;
+                            h.body = c.body;
+                            Lock(h);
+                            DrawBeam(h, origin, other, locked: true);
+                            return;
+                        }
+                    }
+                    if (to.magnitude > FlickPullPlugin.Range.Value * 1.25f || angle > LoseLockDegrees)
                     {
                         h.Release(); HideBeam(h); return;
                     }
@@ -260,6 +279,14 @@ namespace FlickPull
             }
         }
 
+        void Lock(Hand h)
+        {
+            h.phase = Phase.Locked;
+            h.lockedAt = Time.unscaledTime;
+            h.colliders = h.body.GetComponentsInChildren<Collider>();
+            Haptic(h.side, 0.35f, 0.03f);
+        }
+
         // ---- aiming and targets
 
         static Transform AimTransform(InteractionHand hand)
@@ -277,17 +304,22 @@ namespace FlickPull
         {
             bestCenter = default;
             float range = FlickPullPlugin.Range.Value;
-            int mask = h.hand.HoverMask.value;
-            if (mask == 0) mask = Physics.DefaultRaycastLayers;
+            int mask = h.hand.HoverMask.value | Physics.DefaultRaycastLayers;
             float radius = Mathf.Min(range * Mathf.Tan(ConeDegrees * Mathf.Deg2Rad), 1.5f);
-            int n = Physics.OverlapCapsuleNonAlloc(origin + dir * MinRange, origin + dir * range, radius, overlap, mask, QueryTriggerInteraction.Ignore);
+            int n = Physics.OverlapCapsuleNonAlloc(origin + dir * MinRange, origin + dir * range, radius, overlap, mask, QueryTriggerInteraction.Collide);
 
             ranked.Clear();
             seen.Clear();
             for (int i = 0; i < n; i++)
             {
                 Candidate c = Resolve(overlap[i]);
-                if (c == null || !seen.Add(c.body) || !StillPullable(c.main, c.body)) continue;
+                if (c == null || !seen.Add(c.body)) continue;
+                if (!StillPullable(c.main, c.body))
+                {
+                    string why = WhyNot(c.main, c.body);
+                    if (why != null && why != "being held") Skip(c.main, why);
+                    continue;
+                }
                 Vector3 center = c.body.worldCenterOfMass;
                 Vector3 to = center - origin;
                 float dist = to.magnitude;
@@ -315,22 +347,62 @@ namespace FlickPull
             int id = col.GetInstanceID();
             if (cache.TryGetValue(id, out Candidate known)) return known;
             Candidate c = null;
+            string why = null;
             Rigidbody body = col.attachedRigidbody;
             Interactable it = col.GetComponentInParent<Interactable>();
-            if (body != null && it != null && !OnPlayerOrEnemy(col.transform))
+            if (it == null) { cache[id] = null; return null; }   // not an item at all: say nothing
+            if (body == null) why = "no rigidbody";
+            else if (OnPlayerOrEnemy(col.transform)) why = "on the player or an enemy";
+            else
             {
-                Interactable root = (object)it.Root as Interactable;
-                if (root == null) root = it;
-                Interactable main = root.throwable != null ? root : null;
-                if (main == null)
-                    foreach (var x in root.GetComponentsInChildren<Interactable>(true))
-                        if (x.throwable != null) { main = x; break; }
-                if (main == null && it.throwable != null) main = it;
-                if (main != null && main.GrabPoints != null && main.GrabPoints.Count > 0)
-                    c = new Candidate { main = main, body = body };
+                Interactable main = MainInteractable(it, body);
+                if (main == null) why = "no grab points";
+                else c = new Candidate { main = main, body = body };
             }
+            if (why != null) Skip(it, why);
             cache[id] = c;
             return c;
+        }
+
+        // the item to grab: the outermost item the collider belongs to (a gun, not its slide), preferring the
+        // part with a Throwable (what the game's own distance grab uses), else any part with grab points
+        static Interactable MainInteractable(Interactable it, Rigidbody body)
+        {
+            Interactable root = (object)it.Root as Interactable;
+            if (root == null) root = it;
+            for (Transform p = root.transform.parent; p != null; p = p.parent)
+            {
+                var up = p.GetComponent<Interactable>();
+                if (up != null && up.GetComponentInParent<Rigidbody>() == body) root = up;
+            }
+            if (Grabbable(root) && root.throwable != null) return root;
+            foreach (var x in root.GetComponentsInChildren<Interactable>(true))
+                if (x.throwable != null && Grabbable(x)) return x;
+            if (Grabbable(root)) return root;
+            if (Grabbable(it)) return it;
+            foreach (var x in root.GetComponentsInChildren<Interactable>(true))
+                if (Grabbable(x)) return x;
+            return null;
+        }
+
+        static bool Grabbable(Interactable x) => x != null && x.GrabPoints != null && x.GrabPoints.Count > 0;
+
+        readonly HashSet<int> debugged = new HashSet<int>();
+
+        void Skip(Interactable it, string why)
+        {
+            if (!FlickPullPlugin.DebugLog.Value || it == null || !debugged.Add(it.GetInstanceID())) return;
+            FlickPullPlugin.Log.LogInfo($"cannot pull {it.name}: {why}");
+        }
+
+        string WhyNot(Interactable it, Rigidbody body)
+        {
+            if (it == null || body == null) return "gone";
+            if (!it.isActiveAndEnabled) return "disabled";
+            if (it.IsBeingHeld) return "being held";
+            if (body.isKinematic) return "kinematic (in storage, mounted or frozen)";
+            if (body.mass > FlickPullPlugin.MaxMass.Value) return $"too heavy ({body.mass:F1} kg)";
+            return null;
         }
 
         static bool OnPlayerOrEnemy(Transform t)
@@ -423,9 +495,21 @@ namespace FlickPull
             Vector3 from = b.worldCenterOfMass;
             Vector3 to = h.hand.transform.position + Vector3.up * 0.05f;
             float dist = Vector3.Distance(from, to);
-            h.flightTime = Mathf.Clamp(0.4f + dist * 0.05f, 0.45f, 1.0f);
+            Vector3 line = dist > 1e-3f ? (to - from) / dist : Vector3.up;
+
+            // the flick shapes the flight: the part of the hand's motion straight back toward you makes it
+            // quicker and more direct, the rest (up, or to the side) sends it out that way first, in an arc
+            // that still ends in your hand
+            Vector3 flick = h.velocity;
+            float back = Mathf.Max(0f, Vector3.Dot(flick, line));
+            Vector3 across = flick - Vector3.Dot(flick, line) * line;
+            float t = Mathf.Clamp(0.4f + dist * 0.05f, 0.45f, 1.0f) / (1f + 0.15f * back);
+            h.flightTime = Mathf.Max(0.35f, t);
+            Vector3 swing = Vector3.ClampMagnitude(across * Mathf.Clamp(dist * 0.35f, 0.4f, 2f), MaxSwing);
+
             h.gravity = b.useGravity ? Physics.gravity : Vector3.zero;
-            Vector3 v = Ballistic(from, to, h.flightTime, h.gravity);
+            h.bend = -2f * swing / h.flightTime;   // undoes the swing exactly by the end of the flight
+            Vector3 v = Ballistic(from, to, h.flightTime, h.gravity + h.bend);
             b.WakeUp();
             b.linearVelocity = v;
             b.angularVelocity *= 0.1f;
@@ -433,7 +517,7 @@ namespace FlickPull
             h.phase = Phase.Pulling;
             h.caught = false;
             Haptic(h.side, 0.6f, 0.06f);
-            FlickPullPlugin.Log.LogInfo($"{h.side} hand pulls {h.target.name} from {dist:F1} m ({h.flightTime:F2} s)");
+            FlickPullPlugin.Log.LogInfo($"{h.side} hand pulls {h.target.name} from {dist:F1} m ({h.flightTime:F2} s, swing {swing.magnitude:F1} m/s)");
         }
 
         static Vector3 Ballistic(Vector3 from, Vector3 to, float t, Vector3 g)
@@ -442,15 +526,17 @@ namespace FlickPull
             return Vector3.ClampMagnitude(v, MaxLaunchSpeed);
         }
 
-        // keeps the item on course for the hand as it moves; the last bit of the flight is left alone
+        // applies the bend of the flick-shaped arc and keeps the item on course as the hand moves;
+        // the last bit of the flight is left alone
         void Steer(Hand h)
         {
             if (h.phase != Phase.Pulling || h.body == null || h.hand == null || h.caught) return;
             float remaining = h.flightTime - (Time.time - h.launchedAt);
             if (remaining < 0.08f) return;
+            Vector3 v = h.body.linearVelocity + h.bend * Time.fixedDeltaTime;
             Vector3 to = h.hand.transform.position + Vector3.up * 0.05f;
-            Vector3 want = Ballistic(h.body.worldCenterOfMass, to, remaining, h.gravity);
-            h.body.linearVelocity = Vector3.Lerp(h.body.linearVelocity, want, 0.15f);
+            Vector3 want = Ballistic(h.body.worldCenterOfMass, to, remaining, h.gravity + h.bend);
+            h.body.linearVelocity = Vector3.Lerp(v, want, 0.15f);
         }
 
         float DistanceToItem(Hand h, Vector3 p)
