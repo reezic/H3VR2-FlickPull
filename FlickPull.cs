@@ -65,7 +65,7 @@ namespace FlickPull
             public float lastCatchDist, catchCheckAt;
 
             // feedback
-            public LineRenderer beam, ring;
+            public LineRenderer beam;
 
             public void Release()
             {
@@ -245,7 +245,6 @@ namespace FlickPull
                         h.ready = true;
                         h.readyAt = Time.unscaledTime;
                         Haptic(h.side, 0.45f, 0.04f);
-                        Sounds.Ready(h.hand.transform.position);
                     }
                     DrawFeedback(h, origin, center, h.ready ? FeedbackState.Ready : FeedbackState.Locked);
                     bool flicked = Flicked(h, center);
@@ -257,7 +256,6 @@ namespace FlickPull
                     if (h.ready && to.magnitude <= range && (flicked || early))
                     {
                         h.flick = flicked ? h.velocity : h.earlyFlick;
-                        Sounds.StopWindUp(h.side);
                         HideFeedback(h);
                         if (h.stored != null) StartTakeOut(h);
                         else if (h.snap) Snap(h);
@@ -313,7 +311,6 @@ namespace FlickPull
             h.earlyFlickAt = -1f;
             h.colliders = h.body != null ? h.body.GetComponentsInChildren<Collider>() : null;   // a stored gun has no body yet
             Haptic(h.side, 0.2f, 0.02f);
-            Sounds.WindUp(h.side, h.hand.transform);
         }
 
         static Transform AimTransform(InteractionHand hand)

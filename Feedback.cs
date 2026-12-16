@@ -1,13 +1,12 @@
-// What the player sees, feels and hears: a faint line while aiming, an amber line while locked, and a bright
-// green line with a ring around the item once it is ready to pull (with a stronger controller pulse). The
-// pull plays the game's own distance-grab sound.
+// What the player sees and feels: a faint white line while aiming; once locked, a line that turns from orange to
+// green over exactly the lock time, flashes when the item is ready, then stays green. Controller pulses on aim,
+// lock and ready. The pull plays the game's own distance-grab sound.
 //
-// The lines use their own copies of the game's distance-grab line material, tinted per state, so they are
-// drawn by a shader the build has and still show their own colours.
+// The line uses its own copies of the game's distance-grab line material, tinted (the shader takes no per-line
+// colour), so it is drawn by a shader the build has: one copy per step of the orange-to-green fade.
 
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Reflection;
 using Footlong;
 using UnityEngine;
@@ -20,11 +19,14 @@ namespace FlickPull
         enum FeedbackState { Aim, Locked, Ready }
 
         static readonly Color AimColor = new Color(1f, 1f, 1f, 0.35f);
-        static readonly Color LockedColor = new Color(1f, 0.7f, 0.25f, 0.85f);
-        static readonly Color ReadyColor = new Color(0.35f, 1f, 0.55f, 1f);
-        const int RingPoints = 24;
+        static readonly Color LockColor = new Color(1f, 0.6f, 0.15f, 0.9f);     // orange, as the lock starts
+        static readonly Color ReadyColor = new Color(0.3f, 1f, 0.45f, 1f);      // green, ready to pull
+        static readonly Color FlashColor = new Color(0.85f, 1f, 0.9f, 1f);      // the flash when it becomes ready
+        const int FadeSteps = 8;
+        const float FlashTime = 0.12f;
 
-        Material aimMat, lockedMat, readyMat;
+        Material aimMat, flashMat;
+        Material[] fadeMats;                   // orange (0) to green (FadeSteps - 1)
         bool materialsTried;
 
         void DrawFeedback(Hand h, Vector3 from, Vector3 to, FeedbackState state)
@@ -32,46 +34,34 @@ namespace FlickPull
             if (!FlickPullPlugin.ShowBeam.Value) { HideFeedback(h); return; }
             if (!Materials(h.hand)) return;
             if (h.beam == null) h.beam = MakeLine("FlickPull.Beam", 2, loop: false);
-            if (h.ring == null) h.ring = MakeLine("FlickPull.Ring", RingPoints, loop: true);
 
-            Color c = state == FeedbackState.Ready ? ReadyColor : state == FeedbackState.Locked ? LockedColor : AimColor;
-            Material m = state == FeedbackState.Ready ? readyMat : state == FeedbackState.Locked ? lockedMat : aimMat;
+            Color c;
+            Material m;
+            float w = 0.005f;
+            if (state == FeedbackState.Aim) { c = AimColor; m = aimMat; w = 0.0025f; }
+            else if (state == FeedbackState.Locked)
+            {
+                // orange to green over exactly the lock time
+                float u = Mathf.Clamp01((Time.unscaledTime - h.lockedAt) / ReadyDelay);
+                c = Color.Lerp(LockColor, ReadyColor, u);
+                m = fadeMats[Mathf.Clamp(Mathf.RoundToInt(u * (FadeSteps - 1)), 0, FadeSteps - 1)];
+            }
+            else if (Time.unscaledTime - h.readyAt < FlashTime) { c = FlashColor; m = flashMat; w = 0.009f; }
+            else { c = ReadyColor; m = fadeMats[FadeSteps - 1]; }
 
             h.beam.enabled = true;
             h.beam.sharedMaterial = m;
             h.beam.SetPosition(0, from);
             h.beam.SetPosition(1, to);
-            float w = state == FeedbackState.Aim ? 0.0025f : 0.005f;
             h.beam.startWidth = w;
             h.beam.endWidth = w * 0.5f;
             h.beam.startColor = c;
             h.beam.endColor = new Color(c.r, c.g, c.b, c.a * 0.4f);
-
-            if (state != FeedbackState.Ready) { h.ring.enabled = false; return; }
-            // the ring: around the item, facing the player, closing in as it becomes ready
-            float size = 0.1f;
-            if (h.cand != null && h.cand.Bounds(out Bounds b)) size = Mathf.Clamp(b.extents.magnitude, 0.05f, 0.5f);
-            float since = Time.unscaledTime - h.readyAt;
-            float r = size * (since < 0.2f ? Mathf.Lerp(1.8f, 1.15f, since / 0.2f) : 1.15f);
-            Vector3 toHead = (headPos - to).normalized;
-            Vector3 x = Vector3.Cross(toHead, Mathf.Abs(toHead.y) > 0.95f ? Vector3.forward : Vector3.up).normalized;
-            Vector3 y = Vector3.Cross(x, toHead);
-            for (int i = 0; i < RingPoints; i++)
-            {
-                float a = i * Mathf.PI * 2f / RingPoints;
-                h.ring.SetPosition(i, to + (x * Mathf.Cos(a) + y * Mathf.Sin(a)) * r);
-            }
-            h.ring.enabled = true;
-            h.ring.sharedMaterial = readyMat;
-            h.ring.startWidth = h.ring.endWidth = 0.004f;
-            h.ring.startColor = h.ring.endColor = ReadyColor;
         }
 
         void HideFeedback(Hand h)
         {
             if (h.beam != null) h.beam.enabled = false;
-            if (h.ring != null) h.ring.enabled = false;
-            Sounds.StopWindUp(h.side);
         }
 
         bool Materials(InteractionHand hand)
@@ -93,8 +83,9 @@ namespace FlickPull
             }
             if (baseMat == null) { FlickPullPlugin.Log.LogInfo("no line material found: no beam"); return false; }
             aimMat = Tinted(baseMat, AimColor);
-            lockedMat = Tinted(baseMat, LockedColor);
-            readyMat = Tinted(baseMat, ReadyColor);
+            flashMat = Tinted(baseMat, FlashColor);
+            fadeMats = new Material[FadeSteps];
+            for (int i = 0; i < FadeSteps; i++) fadeMats[i] = Tinted(baseMat, Color.Lerp(LockColor, ReadyColor, i / (float)(FadeSteps - 1)));
             return true;
         }
 
