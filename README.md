@@ -35,7 +35,8 @@ while your hand is close enough to grab something normally. Items can also be pu
 bags and supply pods. Held items, items on your body or in your own storage, enemies and their gear, parts hinged
 to something else (lids, doors, levers) and items over the mass limit are never pulled.
 
-What can be pulled, and from how far, follows the game's own distance grab wherever Flick Pull can read its rules:
+What can be pulled, and from how far, follows the game's own distance grab wherever Flick Pull can read its rules
+(if the game's range cannot be read, it reaches 5 m):
 it is meant to be as strong as the game's own grab, not stronger. Items the game allows but that cannot fly (frozen
 in place) go straight to your hand, as with the game's own grab. Two hands cannot pull the same item.
 
@@ -47,7 +48,6 @@ under **Settings** on RETUBED's **Mods** page.
 | Setting | Default | What it does |
 |---|---|---|
 | Flick Pull | On | Turns the mechanic on or off. |
-| Pull Range | the game's | The game's own distance-grab range. The setting (8 m, 2 to 15 m) is used only if the game's cannot be read. |
 | Flick Sensitivity | Medium | How small a flick launches the item. High = the smallest flick. |
 | Auto-Catch | On | Catch the item automatically if grip is still held when it arrives. |
 | Show Beam | On | The line from your hand to the targeted item, and the ring when it is ready. |

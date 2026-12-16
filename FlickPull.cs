@@ -20,6 +20,7 @@ namespace FlickPull
         const float CatchDistance = 0.14f;      // from the hand to the item's bounds
         const float PassCatchDistance = 0.35f;  // an item this close that starts moving away is caught there
         const float TakeOutWait = 0.3f;         // how long a stored item may take to get its physics body back
+        const float FallbackRange = 5f;         // only if the game's own distance-grab range cannot be read
 
         enum Phase { Idle, Locked, TakingOut, Pulling }
 
@@ -140,7 +141,8 @@ namespace FlickPull
             StepHand(right);
         }
 
-        float RangeFor(InteractionHand hand) => GameApi.GameRange(hand) ?? FlickPullPlugin.Range.Value;
+        // the game's own distance-grab range: Flick Pull never reaches farther than the game's grab
+        float RangeFor(InteractionHand hand) => GameApi.GameRange(hand) ?? FallbackRange;
 
         void StepHand(Hand h)
         {

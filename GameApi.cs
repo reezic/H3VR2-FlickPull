@@ -125,7 +125,7 @@ namespace FlickPull
                 report.Append($" | range: InteractionHand.{found[0].m.Name}");
             }
             else
-                report.Append(" | range: NOT FOUND, using the Pull Range setting"
+                report.Append(" | range: NOT FOUND, using the 5 m fallback"
                     + (found.Count > 0 ? " (unsure between " + string.Join(", ", found.Select(x => x.m.Name)) + ")" : ""));
         }
 

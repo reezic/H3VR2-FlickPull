@@ -31,7 +31,6 @@ namespace FlickPull
 
         internal static ManualLogSource Log;
         internal static ConfigEntry<bool> Enabled;
-        internal static ConfigEntry<float> Range;
         internal static ConfigEntry<Sensitivity> FlickSensitivity;
         internal static ConfigEntry<bool> AutoCatch;
         internal static ConfigEntry<bool> ShowBeam;
@@ -43,9 +42,6 @@ namespace FlickPull
         {
             Log = Logger;
             Enabled = Config.Bind("General", "Enabled", true, "Point, squeeze grip, flick your wrist back: the item flies to your hand.");
-            Range = Config.Bind("General", "Pull Range", 8f,
-                new ConfigDescription("Fallback only: Flick Pull uses the game's own distance-grab range. This value is used if that cannot be read.",
-                    new AcceptableValueRange<float>(2f, 15f)));
             FlickSensitivity = Config.Bind("General", "Flick Sensitivity", Sensitivity.Medium,
                 "How small a flick launches the item. High = the smallest flick.");
             AutoCatch = Config.Bind("General", "Auto-Catch", true,

@@ -6,7 +6,6 @@ using System.Collections;
 using System.Collections.Generic;
 using Footlong.VendOS.UI;
 using UnityEngine;
-using UnityEngine.UI;
 using ConfiguRApp = Footlong.VendOS.ConfiguR.ConfiguR;
 
 namespace FlickPull
@@ -50,21 +49,6 @@ namespace FlickPull
                 UpdateStates();
             });
 
-            // the range is the game's own; the setting is only shown when the game's cannot be read
-            if (!GameApi.HasGameRange)
-            {
-                var range = c.PortAddRow(Key, c.PortFreeSliderPrefab);
-                range.RoundToInt = true;
-                range.SetOptions("Pull Range (m)", 2f, 15f, () => Mathf.Round(FlickPullPlugin.Range.Value));
-                NudgeValueText(range);
-                range.OnChange.AddListener(v =>
-                {
-                    float x = Mathf.Round(v);
-                    if (!Mathf.Approximately(FlickPullPlugin.Range.Value, x)) FlickPullPlugin.Range.Value = x;
-                });
-                dependents.Add(range);
-            }
-
             var sens = c.PortAddRow(Key, c.PortFixedSliderPrefab);
             sens.SetOptions("Flick Sensitivity", SensitivityLabels, () => (int)FlickPullPlugin.FlickSensitivity.Value);
             sens.OnChange.AddListener(i =>
@@ -90,16 +74,6 @@ namespace FlickPull
             dependents.Add(beam);
             dependents.Add(sound);
             UpdateStates();
-        }
-
-        // FreeVendOSSlider writes its number only on a value change: make one so the row shows the setting
-        static void NudgeValueText(FreeVendOSSlider r)
-        {
-            var slider = r.GetComponentInChildren<Slider>(true);
-            if (slider == null) return;
-            float v = slider.value;
-            slider.SetValueWithoutNotify(v >= slider.maxValue ? v - 1f : v + 1f);
-            slider.value = v;
         }
 
         void UpdateStates()
