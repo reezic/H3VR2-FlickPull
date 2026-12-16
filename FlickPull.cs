@@ -92,7 +92,7 @@ namespace FlickPull
         static readonly float[] FlickSpeed = { 1.5f, 1.0f, 0.7f };
         static readonly float[] FlickTurn = { 9f, 6.5f, 4.5f };
 
-        enum Phase { Idle, Locked, Pulling }
+        enum Phase { Idle, Locked, TakingOut, Pulling }
 
         sealed class Hand
         {
@@ -117,6 +117,8 @@ namespace FlickPull
             public Vector3 slot;                  // where it is stored
             public float lastCatchDist, catchCheckAt;
             public bool reportedMiss;
+            public Vector3 flick;                 // the hand's velocity at the flick, which shapes the flight
+            public float takeOutAt;
 
             public void Release()
             {
@@ -304,7 +306,23 @@ namespace FlickPull
                     }
                     DrawBeam(h, origin, center, locked: true);
                     if (Time.unscaledTime - h.lockedAt > 0.05f && Flicked(h, head.position, center))
-                        Launch(h);
+                    {
+                        h.flick = h.velocity;
+                        if (h.stored != null) StartTakeOut(h);
+                        else Launch(h);
+                    }
+                    break;
+                }
+                case Phase.TakingOut:
+                {
+                    HideBeam(h);
+                    if (h.target == null || h.target.IsBeingHeld) { h.Release(); return; }
+                    if (FinishTakeOut(h)) Launch(h);
+                    else if (Time.unscaledTime - h.takeOutAt > 0.3f)
+                    {
+                        FlickPullPlugin.Log.LogInfo($"{h.target.name} left storage but has no physics body yet; grab it by hand");
+                        h.Release();
+                    }
                     break;
                 }
                 case Phase.Pulling:
@@ -426,7 +444,7 @@ namespace FlickPull
             if (it == null) { cache[id] = null; return null; }   // not an item at all: say nothing
             if (body == null) why = "no rigidbody";
             else if (OnPlayerOrEnemy(col.transform)) why = "on the player or an enemy";
-            else if (body.GetComponent<Joint>() != null) why = "hinged or jointed (a lid, door or lever)";
+            else if (Hinged(body)) why = "hinged to something else (a lid, door or lever)";
             else
             {
                 Interactable main = MainInteractable(it, body);
@@ -457,6 +475,23 @@ namespace FlickPull
             foreach (var x in root.GetComponentsInChildren<Interactable>(true))
                 if (Grabbable(x)) return x;
             return null;
+        }
+
+        // a joint that ties the item to the world, to something frozen, or to a different item (a lid on its box);
+        // joints between an item's own parts are fine
+        static bool Hinged(Rigidbody body)
+        {
+            foreach (var j in body.GetComponents<Joint>())
+            {
+                if (j == null) continue;
+                Rigidbody other = j.connectedBody;
+                if (other == null || other.isKinematic) return true;
+                Interactable mine = body.GetComponentInParent<Interactable>(), theirs = other.GetComponentInParent<Interactable>();
+                Interactable a = mine != null ? MainInteractable(mine, body) : null;
+                Interactable b = theirs != null ? MainInteractable(theirs, other) : null;
+                if (a != b && !other.transform.IsChildOf(body.transform) && !body.transform.IsChildOf(other.transform)) return true;
+            }
+            return false;
         }
 
         static bool Grabbable(Interactable x) => x != null && x.GrabPoints != null && x.GrabPoints.Count > 0;
@@ -518,11 +553,16 @@ namespace FlickPull
                     if (st == null && Get(Get(storage, "multiGrab"), "children") is IEnumerable kids)
                         foreach (object k in kids) { st = Get(k, "Storable") as Storable; if (st != null) break; }
                     if (st == null) continue;
+                    // a stored item may have no physics body (guns build theirs when they leave storage)
                     Interactable it = st.GetComponent<Interactable>() ?? st.GetComponentInParent<Interactable>() ?? st.GetComponentInChildren<Interactable>(true);
                     Rigidbody body = it != null ? (it.GetComponentInParent<Rigidbody>() ?? st.GetComponentInChildren<Rigidbody>(true)) : null;
+                    if (body != null && body.GetComponent<GridStorage>() != null) body = null;   // the storage's own body
                     Interactable main = it != null ? MainInteractable(it, body) : null;
-                    if (main == null || body == null) { Skip(it, "stored, but no grab points or rigidbody"); continue; }
-                    if (body.mass > FlickPullPlugin.MaxMass.Value) { Skip(main, $"too heavy ({body.mass:F1} kg)"); continue; }
+                    if (main == null)
+                        foreach (var x in st.GetComponentsInChildren<Interactable>(true))
+                            if (Grabbable(x) && (main == null || x.throwable != null)) { main = x; if (x.throwable != null) break; }
+                    if (main == null) { Skip(it, "stored, but no grab points"); continue; }
+                    if (body != null && body.mass > FlickPullPlugin.MaxMass.Value) { Skip(main, $"too heavy ({body.mass:F1} kg)"); continue; }
                     Vector3 slot = st.transform.position;
                     if (Get(e, "proxy") is GameObject proxy && proxy != null) slot = proxy.transform.position;
                     else if (Get(e, "min") is Vector2Int min && Get(e, "max") is Vector2Int max)
@@ -540,22 +580,31 @@ namespace FlickPull
             return StillPullable(h.target, h.body);
         }
 
-        // takes a stored item out of its storage with the game's own Remove, where it is stored, ready to fly
-        bool TakeOut(Hand h)
+        // takes a stored item out of its storage with the game's own Remove. A stored gun has no physics body;
+        // the game builds it as the item leaves storage, so the launch waits for it (FinishTakeOut, a few frames)
+        void StartTakeOut(Hand h)
         {
             Storable st = h.stored;
             h.stored = null;
+            h.phase = Phase.TakingOut;
+            h.takeOutAt = Time.unscaledTime;
             try { st.inStorage.Remove(st); }
             catch (Exception e)
             {
                 FlickPullPlugin.Log.LogWarning($"could not take {h.target.name} out of storage: {e.GetType().Name}: {e.Message}");
-                return false;
+                h.Release();
+                return;
             }
+            if (FinishTakeOut(h)) Launch(h);
+        }
+
+        bool FinishTakeOut(Hand h)
+        {
             Rigidbody body = h.target.GetComponentInParent<Rigidbody>();
-            if (body == null) body = h.body;
-            if (body == null) return false;
+            if (body == null || !body.gameObject.activeInHierarchy) return false;
+            // the item, not something it was parked in
+            if (body.GetComponentInParent<GridStorage>() != null && h.target.GetComponentInParent<Storable>()?.inStorage != null) return false;
             h.body = body;
-            if (!body.gameObject.activeInHierarchy) return false;
             // where the player saw it: if Remove left it somewhere else, it starts from its slot
             Vector3 off = h.slot - body.worldCenterOfMass;
             if (off.sqrMagnitude > 0.3f * 0.3f)
@@ -768,7 +817,6 @@ namespace FlickPull
 
         void Launch(Hand h)
         {
-            if (h.stored != null && !TakeOut(h)) { h.Release(); return; }
             Rigidbody b = h.body;
             Vector3 from = b.worldCenterOfMass;
             Vector3 to = h.hand.transform.position + Vector3.up * 0.05f;
@@ -778,7 +826,7 @@ namespace FlickPull
             // the flick shapes the flight: the part of the hand's motion straight back toward you makes it
             // quicker and more direct, the rest (up, or to the side) sends it out that way first, in an arc
             // that still ends in your hand
-            Vector3 flick = h.velocity;
+            Vector3 flick = h.flick;
             float back = Mathf.Max(0f, Vector3.Dot(flick, line));
             Vector3 across = flick - Vector3.Dot(flick, line) * line;
             float t = Mathf.Clamp(0.4f + dist * 0.05f, 0.45f, 1.0f) / (1f + 0.15f * back);
