@@ -1,5 +1,6 @@
 // What the player sees and feels: a faint white line while aiming; once locked, a line that turns from orange to
-// green over exactly the lock time, flashes when the item is ready, then stays green. Controller pulses on aim,
+// green over exactly the lock time, flashes when the item is ready, then stays green. The item itself is
+// highlighted in the same colours (Highlight.cs). Controller pulses on aim,
 // lock and ready. The pull plays the game's own distance-grab sound.
 //
 // The line uses its own copies of the game's distance-grab line material, tinted (the shader takes no per-line
@@ -31,24 +32,27 @@ namespace FlickPull
 
         void DrawFeedback(Hand h, Vector3 from, Vector3 to, FeedbackState state)
         {
-            if (!FlickPullPlugin.ShowBeam.Value) { HideFeedback(h); return; }
             if (!Materials(h.hand)) return;
-            if (h.beam == null) h.beam = MakeLine("FlickPull.Beam", 2, loop: false);
 
             Color c;
-            Material m;
+            Material m, hm;
             float w = 0.005f;
-            if (state == FeedbackState.Aim) { c = AimColor; m = aimMat; w = 0.0025f; }
+            if (state == FeedbackState.Aim) { c = AimColor; m = aimMat; hm = hlAim; w = 0.0025f; }
             else if (state == FeedbackState.Locked)
             {
                 // orange to green over exactly the lock time
                 float u = Mathf.Clamp01((Time.unscaledTime - h.lockedAt) / ReadyDelay);
+                int step = Mathf.Clamp(Mathf.RoundToInt(u * (FadeSteps - 1)), 0, FadeSteps - 1);
                 c = Color.Lerp(LockColor, ReadyColor, u);
-                m = fadeMats[Mathf.Clamp(Mathf.RoundToInt(u * (FadeSteps - 1)), 0, FadeSteps - 1)];
+                m = fadeMats[step];
+                hm = hlFade[step];
             }
-            else if (Time.unscaledTime - h.readyAt < FlashTime) { c = FlashColor; m = flashMat; w = 0.009f; }
-            else { c = ReadyColor; m = fadeMats[FadeSteps - 1]; }
+            else if (Time.unscaledTime - h.readyAt < FlashTime) { c = FlashColor; m = flashMat; hm = hlFlash; w = 0.009f; }
+            else { c = ReadyColor; m = fadeMats[FadeSteps - 1]; hm = hlFade[FadeSteps - 1]; }
 
+            ShowHighlight(h, hm);
+            if (!FlickPullPlugin.ShowBeam.Value) { if (h.beam != null) h.beam.enabled = false; return; }
+            if (h.beam == null) h.beam = MakeLine("FlickPull.Beam", 2, loop: false);
             h.beam.enabled = true;
             h.beam.sharedMaterial = m;
             h.beam.SetPosition(0, from);
@@ -62,6 +66,7 @@ namespace FlickPull
         void HideFeedback(Hand h)
         {
             if (h.beam != null) h.beam.enabled = false;
+            HideHighlight(h);
         }
 
         bool Materials(InteractionHand hand)
@@ -86,6 +91,11 @@ namespace FlickPull
             flashMat = Tinted(baseMat, FlashColor);
             fadeMats = new Material[FadeSteps];
             for (int i = 0; i < FadeSteps; i++) fadeMats[i] = Tinted(baseMat, Color.Lerp(LockColor, ReadyColor, i / (float)(FadeSteps - 1)));
+            // the highlight: the same colours, see-through
+            hlAim = Tinted(baseMat, AimColor, 0.12f);
+            hlFlash = Tinted(baseMat, FlashColor, HighlightFlashAlpha);
+            hlFade = new Material[FadeSteps];
+            for (int i = 0; i < FadeSteps; i++) hlFade[i] = Tinted(baseMat, Color.Lerp(LockColor, ReadyColor, i / (float)(FadeSteps - 1)), HighlightAlpha);
             return true;
         }
 

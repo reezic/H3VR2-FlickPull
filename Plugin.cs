@@ -8,7 +8,7 @@
 //
 // Files: Plugin.cs (settings), GameApi.cs (the game's rules, found by reflection), FlickPull.cs (the per-hand
 // state machine), Targeting.cs (what the hand points at), Flight.cs (the flick, the flight, the catch),
-// Feedback.cs (beam, haptics, sound), SettingsPage.cs (the in-game tab).
+// Feedback.cs (beam, haptics, sound), Highlight.cs (the item highlight), SettingsPage.cs (the in-game tab).
 
 using BepInEx;
 using BepInEx.Configuration;
@@ -35,6 +35,7 @@ namespace FlickPull
         internal static ConfigEntry<float> LockTime;
         internal static ConfigEntry<bool> AutoCatch;
         internal static ConfigEntry<bool> ShowBeam;
+        internal static ConfigEntry<bool> Highlight;
         internal static ConfigEntry<bool> Sound;
         internal static ConfigEntry<float> MaxMass;
         internal static ConfigEntry<bool> DebugLog;
@@ -51,6 +52,7 @@ namespace FlickPull
             AutoCatch = Config.Bind("General", "Auto-Catch", true,
                 "Catch the item when it reaches your hand if grip is still held. Off: squeeze again to catch it yourself.");
             ShowBeam = Config.Bind("General", "Show Beam", true, "Draw a line to the item you are pointing at: orange to green while locking, green when ready to pull.");
+            Highlight = Config.Bind("General", "Highlight", true, "Tint the item you are pointing at, in the beam's colours.");
             Sound = Config.Bind("General", "Sound", true, "Play the game's distance-grab sound when an item is pulled.");
             MaxMass = Config.Bind("Advanced", "Max Mass", 30f,
                 new ConfigDescription("Heavier items (kg) cannot be pulled.", new AcceptableValueRange<float>(1f, 200f)));
