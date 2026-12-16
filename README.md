@@ -23,14 +23,21 @@ It adds a point-and-flick pickup:
 1. Point an empty hand at a loose item. A thin beam shows the item you are aiming at, and the controller ticks.
 2. Squeeze and hold **grip** to lock on. The beam turns orange. You can also hold grip first and sweep your hand:
    it locks on to the first item that comes into line, and moves to another item if you sweep onto it.
-3. **Flick your wrist** toward yourself. The flick shapes the flight: pull straight back and the item comes
-   straight at you; flick up and it lofts up and over into your hand; flick to the side and it swings that way.
-4. Keep holding grip and you catch it (Auto-Catch). With Auto-Catch off, squeeze again as it arrives.
+3. A moment later the item is **ready**: the beam turns green, a ring appears around the item, and the controller
+   pulses. Flicks before that do not count, so ordinary arm movement does not pull things by accident.
+4. **Flick your wrist** toward yourself: a quick snap back or up (twisting the wrist does not count). The flick
+   shapes the flight: pull straight back and the item comes straight at you; flick up and it lofts up and over into
+   your hand; flick to the side and it swings that way.
+5. Keep holding grip and you catch it (Auto-Catch). With Auto-Catch off, squeeze again as it arrives.
 
 The game's own distance grab (hold **B / Y**, point, grip) still works. Flick Pull stays idle while B / Y is held, and
 while your hand is close enough to grab something normally. Items can also be pulled out of storage, such as
 bags and supply pods. Held items, items on your body or in your own storage, enemies and their gear, parts hinged
 to something else (lids, doors, levers) and items over the mass limit are never pulled.
+
+What can be pulled, and from how far, follows the game's own distance grab wherever Flick Pull can read its rules:
+it is meant to be as strong as the game's own grab, not stronger. Items the game allows but that cannot fly (frozen
+in place) go straight to your hand, as with the game's own grab. Two hands cannot pull the same item.
 
 ## Settings
 
@@ -40,10 +47,10 @@ under **Settings** on RETUBED's **Mods** page.
 | Setting | Default | What it does |
 |---|---|---|
 | Flick Pull | On | Turns the mechanic on or off. |
-| Pull Range | 8 m | How far away items can be pulled from (2 to 15 m). |
+| Pull Range | the game's | The game's own distance-grab range. The setting (8 m, 2 to 15 m) is used only if the game's cannot be read. |
 | Flick Sensitivity | Medium | How small a flick launches the item. High = the smallest flick. |
 | Auto-Catch | On | Catch the item automatically if grip is still held when it arrives. |
-| Show Beam | On | The line from your hand to the targeted item. |
+| Show Beam | On | The line from your hand to the targeted item, and the ring when it is ready. |
 | Sound | On | Plays the game's own distance-grab sound when an item is pulled. |
 | Max Mass (Mods page only) | 30 kg | Heavier items cannot be pulled. |
 | Debug Log (Mods page only) | Off | Writes to `LogOutput.log` why an item you point at cannot be pulled, and what you are pointing at when you squeeze grip and nothing locks on. |

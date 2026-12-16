@@ -9,7 +9,7 @@ if (-not (Test-Path "$core\BepInEx.dll")) { throw "BepInEx not found: turn mods 
 $refs = @(Get-ChildItem "$managed\*.dll") + @(Get-Item "$core\BepInEx.dll", "$core\0Harmony.dll") |
     ForEach-Object { '-r:"' + $_.FullName + '"' }
 @('-nologo', '-nostdlib+', '-target:library', '-optimize+', '-langversion:9.0',
-  '-nowarn:CS1701,CS1702', '-out:FlickPull.dll') + $refs + 'FlickPull.cs' | Set-Content FlickPull.rsp
+  '-nowarn:CS1701,CS1702', '-out:FlickPull.dll') + $refs + (Get-ChildItem *.cs | ForEach-Object { '"' + $_.Name + '"' }) | Set-Content FlickPull.rsp
 $env:DOTNET_ROOT = "$R\app\dotnet"; $env:DOTNET_MULTILEVEL_LOOKUP = '0'; $env:DOTNET_ROLL_FORWARD = 'Major'
 & "$R\app\dotnet\dotnet.exe" "$R\app\tools\roslyn\tasks\net6.0\bincore\csc.dll" -noconfig '@FlickPull.rsp'
 if ($LASTEXITCODE -ne 0) { throw "Build failed." }

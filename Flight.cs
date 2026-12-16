@@ -1,0 +1,245 @@
+// The flick (hand motion in tracking space, so walking and turning never count), the flight (a ballistic arc
+// shaped by the flick, steered toward the moving hand at a rate that does not depend on the physics rate, with
+// the item's drag cancelled while it flies), the catch, and the game's own way for items that cannot fly.
+
+using System;
+using Footlong;
+using UnityEngine;
+
+namespace FlickPull
+{
+    public sealed partial class FlickPullBehaviour
+    {
+        const float MaxLaunchSpeed = 25f;
+        const float MaxSwing = 7f;              // m/s of flick-shaped sideways or upward launch
+        const float SteerRate = 8.1f;           // 1/s: about 15% of the way to the planned velocity per 50 Hz step
+        const float SteerCutoff = 0.05f;        // the last part of the flight is not steered
+
+        // flick thresholds per sensitivity: hand speed toward the player (m/s), wrist pitch speed (rad/s)
+        static readonly float[] FlickSpeed = { 1.5f, 1.0f, 0.7f };
+        static readonly float[] FlickPitch = { 9f, 6.5f, 4.5f };
+
+        // ---------------------------------------------------------------------------------------------------------
+        // the hand's motion
+
+        void TrackMotion(Hand h)
+        {
+            if (h.controller == null && driver != null)
+            {
+                try { h.controller = (h.side == Footlong.Input.XRHand.Left ? GameApi.LeftController : GameApi.RightController)?.GetValue(driver) as Transform; }
+                catch (Exception) { }
+            }
+            Transform t = h.controller != null ? h.controller : h.hand.transform;
+            // positions in the tracking space (the controller's parent), so walking, turning and teleporting do not count
+            Transform space = t.parent;
+            Vector3 pos = space != null ? space.InverseTransformPoint(t.position) : t.position;
+            Quaternion rot = space != null ? Quaternion.Inverse(space.rotation) * t.rotation : t.rotation;
+            float dt = Time.unscaledDeltaTime;
+            if (h.hasLast && dt > 1e-4f && dt < 0.1f)
+            {
+                Vector3 v = (pos - h.lastPos) / dt;
+                if (v.magnitude < 12f)
+                {
+                    Vector3 world = space != null ? space.TransformVector(v) : v;
+                    h.velocity = Vector3.Lerp(h.velocity, world, 0.6f);
+                }
+                // wrist pitch only: the turn about the controller's own sideways axis, tip going up / back.
+                // Twisting or waving the wrist side to side does not count.
+                Quaternion delta = rot * Quaternion.Inverse(h.lastRot);
+                delta.ToAngleAxis(out float deg, out Vector3 axis);
+                if (deg > 180f) { deg = 360f - deg; axis = -axis; }
+                float up = 0f;
+                if (deg > 0.01f && !float.IsNaN(axis.x))
+                {
+                    Vector3 w = axis * (deg * Mathf.Deg2Rad / dt);
+                    Vector3 side = rot * Vector3.right;
+                    up = Mathf.Max(0f, -Vector3.Dot(w, side));   // Unity: a positive turn about +x tips forward / down
+                }
+                h.pitch = Mathf.Lerp(h.pitch, up, 0.6f);
+            }
+            else
+            {
+                h.velocity = Vector3.zero;
+                h.pitch = 0f;
+            }
+            h.lastPos = pos;
+            h.lastRot = rot;
+            h.hasLast = true;
+        }
+
+        bool Flicked(Hand h, Vector3 itemPos)
+        {
+            int s = Mathf.Clamp((int)FlickPullPlugin.FlickSensitivity.Value, 0, 2);
+            Vector3 toward = headPos - itemPos;
+            toward.y = 0f;
+            toward = toward.sqrMagnitude > 1e-4f ? toward.normalized : Vector3.zero;
+            float back = Mathf.Max(0f, Vector3.Dot(h.velocity, toward));
+            float up = Mathf.Max(0f, h.velocity.y);
+            float score = back + up * 0.6f;
+            return score > FlickSpeed[s] || (h.pitch > FlickPitch[s] && score > 0.3f);
+        }
+
+        // ---------------------------------------------------------------------------------------------------------
+        // the flight
+
+        void Launch(Hand h)
+        {
+            Rigidbody b = h.body;
+            Vector3 from = b.worldCenterOfMass;
+            Vector3 to = h.hand.transform.position + Vector3.up * 0.05f;
+            float dist = Vector3.Distance(from, to);
+            Vector3 line = dist > 1e-3f ? (to - from) / dist : Vector3.up;
+
+            // the flick shapes the flight: the part of the hand's motion straight back toward you makes it
+            // quicker and more direct, the rest (up, or to the side) sends it out that way first, in an arc
+            // that still ends in your hand
+            Vector3 flick = h.flick;
+            float back = Mathf.Max(0f, Vector3.Dot(flick, line));
+            Vector3 across = flick - Vector3.Dot(flick, line) * line;
+            float t = Mathf.Clamp(0.4f + dist * 0.05f, 0.45f, 1.0f) / (1f + 0.15f * back);
+            h.flightTime = Mathf.Max(0.35f, t);
+            Vector3 swing = Vector3.ClampMagnitude(across * Mathf.Clamp(dist * 0.35f, 0.4f, 2f), MaxSwing);
+
+            h.gravity = b.useGravity ? Physics.gravity : Vector3.zero;
+            h.bend = -2f * swing / h.flightTime;   // undoes the swing exactly by the end of the flight
+            b.WakeUp();
+            b.linearVelocity = Ballistic(from, to, h.flightTime, h.gravity + h.bend);
+            b.angularVelocity *= 0.1f;
+            h.launchedAt = Time.time;
+            h.phase = Phase.Pulling;
+            h.caught = false;
+            h.reportedMiss = false;
+            h.lastCatchDist = float.MaxValue;
+            if (h.colliders == null) h.colliders = b.GetComponentsInChildren<Collider>();
+            Haptic(h.side, 0.6f, 0.06f);
+            if (FlickPullPlugin.Sound.Value) GameSound.PullSound(h.hand);
+            FlickPullPlugin.Log.LogInfo($"{h.side} hand pulls {h.target.name} from {dist:F1} m ({h.flightTime:F2} s, swing {swing.magnitude:F1} m/s)");
+        }
+
+        static Vector3 Ballistic(Vector3 from, Vector3 to, float t, Vector3 g)
+        {
+            Vector3 v = (to - from) / t - 0.5f * g * t;
+            return Vector3.ClampMagnitude(v, MaxLaunchSpeed);
+        }
+
+        // every physics step of a flight: cancel the item's drag (so the arc lands where planned), apply the bend of
+        // the flick-shaped arc, and steer toward the hand as it moves, by an amount per second, not per step
+        void Steer(Hand h)
+        {
+            if (h.phase != Phase.Pulling || h.body == null || h.hand == null || h.caught) return;
+            float dt = Time.fixedDeltaTime;
+            float remaining = h.flightTime - (Time.time - h.launchedAt);
+            if (remaining < -0.2f) return;
+            Rigidbody b = h.body;
+            Vector3 v = b.linearVelocity * (1f + b.linearDamping * dt);
+            if (remaining > 0f) v += h.bend * dt;
+            if (remaining >= SteerCutoff)
+            {
+                Vector3 to = h.hand.transform.position + Vector3.up * 0.05f;
+                Vector3 want = Ballistic(b.worldCenterOfMass, to, remaining, h.gravity + h.bend);
+                v = Vector3.Lerp(v, want, 1f - Mathf.Exp(-SteerRate * dt));
+            }
+            b.linearVelocity = v;
+        }
+
+        float DistanceToItem(Hand h, Vector3 p)
+        {
+            float best = Vector3.Distance(p, h.body.worldCenterOfMass);
+            if (h.colliders != null)
+                foreach (var c in h.colliders)
+                    if (c != null && c.enabled) best = Mathf.Min(best, Vector3.Distance(p, c.bounds.ClosestPoint(p)));
+            return best;
+        }
+
+        // ---------------------------------------------------------------------------------------------------------
+        // into the hand
+
+        GrabPoint NearestGrabPoint(Hand h)
+        {
+            GrabPoint best = null;
+            float bestDist = float.MaxValue;
+            Vector3 p = h.hand.transform.position;
+            foreach (GrabPoint gp in h.target.GrabPoints)
+            {
+                if (gp == null) continue;
+                float d = (gp.transform.position - p).sqrMagnitude;
+                if (d < bestDist) { bestDist = d; best = gp; }
+            }
+            return best;
+        }
+
+        void Catch(Hand h)
+        {
+            h.caught = true;
+            h.catchCheckAt = Time.unscaledTime + 0.15f;
+            try
+            {
+                h.body.linearVelocity = h.velocity;
+                h.body.angularVelocity = Vector3.zero;
+                h.hand.ForceGrab(h.target, NearestGrabPoint(h), InteractionHand.GrabInput.Grip);
+                Haptic(h.side, 0.5f, 0.04f);
+            }
+            catch (Exception e)
+            {
+                // leave it in the air: the player can still grab it the normal way
+                FlickPullPlugin.Log.LogWarning($"catch failed ({e.GetType().Name}: {e.Message}); grab it by hand");
+            }
+        }
+
+        // the game's own way for items it allows but that cannot fly (frozen, or no physics body): straight to
+        // the hand, as the game's own distance grab does
+        void Snap(Hand h)
+        {
+            try
+            {
+                if (FlickPullPlugin.Sound.Value) GameSound.PullSound(h.hand);
+                Haptic(h.side, 0.6f, 0.06f);
+                h.hand.ForceGrab(h.target, NearestGrabPoint(h), InteractionHand.GrabInput.Grip);
+                FlickPullPlugin.Log.LogInfo($"{h.side} hand took {h.target.name} straight to the hand (it cannot fly)");
+            }
+            catch (Exception e)
+            {
+                FlickPullPlugin.Log.LogWarning($"could not take {h.target.name} ({e.GetType().Name}: {e.Message}); grab it by hand");
+            }
+            h.Release();
+        }
+
+        // ---------------------------------------------------------------------------------------------------------
+        // out of storage, with the game's own Remove. A stored gun has no physics body; the game builds it as the
+        // item leaves storage, so the launch waits for it. Nothing is unfrozen by force: an item that stays frozen
+        // goes straight to the hand instead (Snap), as the game's own distance grab would.
+
+        void StartTakeOut(Hand h)
+        {
+            Storable st = h.stored;
+            h.stored = null;
+            h.phase = Phase.TakingOut;
+            h.takeOutAt = Time.unscaledTime;
+            try { st.inStorage.Remove(st); }
+            catch (Exception e)
+            {
+                FlickPullPlugin.Log.LogWarning($"could not take {h.target.name} out of storage: {e.GetType().Name}: {e.Message}");
+                h.Release();
+                return;
+            }
+            if (FinishTakeOut(h)) Launch(h);
+        }
+
+        bool FinishTakeOut(Hand h)
+        {
+            Rigidbody body = h.target.GetComponentInParent<Rigidbody>();
+            if (body == null || !body.gameObject.activeInHierarchy || body.isKinematic) return false;
+            if (body.GetComponent<GridStorage>() != null) return false;     // still parked in something
+            h.body = body;
+            // where the player saw it: if Remove left it somewhere else, it starts from its slot
+            Vector3 off = h.slot - body.worldCenterOfMass;
+            if (off.sqrMagnitude > 0.3f * 0.3f)
+            {
+                body.transform.position += off;
+                Physics.SyncTransforms();
+            }
+            h.colliders = body.GetComponentsInChildren<Collider>();
+            return true;
+        }
+    }
+}
