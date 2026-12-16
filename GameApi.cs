@@ -136,7 +136,7 @@ namespace FlickPull
             if (!n.Contains("grab") && !n.Contains("pull")) return;
             if (NotRangeWords.Any(w => n.Contains(w))) return;
             int s = 0;
-            for (int i = 0; i < RangeWords.Length; i++) if (n.Contains(RangeWords[i])) s = Math.Max(s, RangeWords.Length - i);
+            for (int i = 0; i < RangeWords.Length; i++) if (n.Contains(RangeWords[i])) s = System.Math.Max(s, RangeWords.Length - i);
             if (n.Contains("max")) s += 2;
             if (s > 0) found.Add((s, m));
         }
