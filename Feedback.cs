@@ -71,6 +71,7 @@ namespace FlickPull
         {
             if (h.beam != null) h.beam.enabled = false;
             if (h.ring != null) h.ring.enabled = false;
+            Sounds.StopWindUp(h.side);
         }
 
         bool Materials(InteractionHand hand)

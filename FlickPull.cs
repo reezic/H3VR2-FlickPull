@@ -15,7 +15,10 @@ namespace FlickPull
         const float NearTolerance = 0.2f;       // or this close (m) to the line, for items near the hand
         const float LoseLockDegrees = 40f;      // pointing this far away from a locked item lets it go
         const float MinRange = 0.45f;           // nearer items are left to the game's own grab
-        const float ReadyDelay = 0.12f;         // held on a target this long before a flick counts (no accidental pulls)
+        const float ReadyDelay = 0.06f;         // held on a target this long before a flick counts (no accidental pulls)
+        const float EarlyFlick = 0.15f;         // a flick this soon before ready still counts, the moment it is ready
+        const float SteadySpeed = 0.6f;         // m/s: a hand moving faster than this is flicking, not re-aiming
+        const float SteadyPitch = 3f;           // rad/s, likewise for the wrist
         const float SearchInterval = 1f / 30f;  // how often an idle hand looks for a target
         const float CatchDistance = 0.14f;      // from the hand to the item's bounds
         const float PassCatchDistance = 0.35f;  // an item this close that starts moving away is caught there
@@ -44,6 +47,8 @@ namespace FlickPull
             public float lockedAt;
             public bool ready;
             public float readyAt;
+            public float earlyFlickAt = -1f;      // a flick seen just before ready
+            public Vector3 earlyFlick;
 
             // the motion
             public bool hasLast;
@@ -66,7 +71,7 @@ namespace FlickPull
             {
                 phase = Phase.Idle;
                 target = null; body = null; colliders = null; stored = null; grid = null; snap = false;
-                ready = false; caught = false; reportedMiss = false;
+                ready = false; caught = false; reportedMiss = false; earlyFlickAt = -1f;
                 cand = null; nextSearch = 0f;
             }
 
@@ -214,8 +219,10 @@ namespace FlickPull
                     Vector3 center = CenterOf(h.cand);
                     Vector3 to = center - origin;
                     float angle = Vector3.Angle(dir, to);
-                    // before the flick, sweeping onto another item moves the lock to it
-                    if (angle > ConeDegrees * 1.6f && Time.unscaledTime - h.lockedAt > 0.1f && Time.unscaledTime >= h.nextSearch)
+                    // a flick tips the hand off the item: only a steady hand re-aims (moves or drops the lock)
+                    bool steady = h.velocity.magnitude < SteadySpeed && h.pitch < SteadyPitch;
+                    // sweeping onto another item with a steady hand moves the lock to it
+                    if (steady && angle > ConeDegrees * 1.6f && Time.unscaledTime - h.lockedAt > 0.1f && Time.unscaledTime >= h.nextSearch)
                     {
                         h.nextSearch = Time.unscaledTime + SearchInterval;
                         Candidate c = FindTarget(h, origin, dir);
@@ -228,7 +235,7 @@ namespace FlickPull
                         }
                     }
                     float range = RangeFor(h.hand);
-                    if (to.magnitude > range * 1.1f || angle > LoseLockDegrees)
+                    if (to.magnitude > range * 1.1f || (steady && angle > LoseLockDegrees))
                     {
                         h.Release(); HideFeedback(h); return;
                     }
@@ -238,13 +245,19 @@ namespace FlickPull
                         h.ready = true;
                         h.readyAt = Time.unscaledTime;
                         Haptic(h.side, 0.45f, 0.04f);
+                        Sounds.Ready(h.hand.transform.position);
                     }
                     DrawFeedback(h, origin, center, h.ready ? FeedbackState.Ready : FeedbackState.Locked);
+                    bool flicked = Flicked(h, center);
+                    // a flick just before ready is kept and fires the moment it is ready
+                    if (!h.ready && flicked) { h.earlyFlickAt = Time.unscaledTime; h.earlyFlick = h.velocity; }
+                    bool early = h.ready && h.earlyFlickAt >= 0f && Time.unscaledTime - h.earlyFlickAt <= EarlyFlick;
                     // never farther than the game's own distance grab reaches: the lock may hold a little past the range
                     // (so it does not flicker at the edge), but a flick only pulls from within it
-                    if (h.ready && to.magnitude <= range && Flicked(h, center))
+                    if (h.ready && to.magnitude <= range && (flicked || early))
                     {
-                        h.flick = h.velocity;
+                        h.flick = flicked ? h.velocity : h.earlyFlick;
+                        Sounds.StopWindUp(h.side);
                         HideFeedback(h);
                         if (h.stored != null) StartTakeOut(h);
                         else if (h.snap) Snap(h);
@@ -297,8 +310,10 @@ namespace FlickPull
             h.phase = Phase.Locked;
             h.lockedAt = Time.unscaledTime;
             h.ready = false;
+            h.earlyFlickAt = -1f;
             h.colliders = h.body != null ? h.body.GetComponentsInChildren<Collider>() : null;   // a stored gun has no body yet
             Haptic(h.side, 0.2f, 0.02f);
+            Sounds.WindUp(h.side, h.hand.transform);
         }
 
         static Transform AimTransform(InteractionHand hand)

@@ -43,8 +43,8 @@ namespace FlickPull
                     Vector3 world = space != null ? space.TransformVector(v) : v;
                     h.velocity = Vector3.Lerp(h.velocity, world, 0.6f);
                 }
-                // wrist pitch only: the turn about the controller's own sideways axis, tip going up / back.
-                // Twisting or waving the wrist side to side does not count.
+                // wrist pitch only: the turn about the controller's own sideways axis. Twisting the wrist or
+                // waving it side to side does not count.
                 Quaternion delta = rot * Quaternion.Inverse(h.lastRot);
                 delta.ToAngleAxis(out float deg, out Vector3 axis);
                 if (deg > 180f) { deg = 360f - deg; axis = -axis; }
@@ -53,7 +53,7 @@ namespace FlickPull
                 {
                     Vector3 w = axis * (deg * Mathf.Deg2Rad / dt);
                     Vector3 side = rot * Vector3.right;
-                    up = Mathf.Max(0f, -Vector3.Dot(w, side));   // Unity: a positive turn about +x tips forward / down
+                    up = Mathf.Abs(Vector3.Dot(w, side));   // the wrist snapping about its sideways axis, either way
                 }
                 h.pitch = Mathf.Lerp(h.pitch, up, 0.6f);
             }

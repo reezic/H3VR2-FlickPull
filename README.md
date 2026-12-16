@@ -22,8 +22,8 @@ It adds a point-and-flick pickup:
 1. Point an empty hand at a loose item. A thin beam shows the item you are aiming at, and the controller ticks.
 2. Squeeze and hold **grip** to lock on. The beam turns orange. You can also hold grip first and sweep your hand:
    it locks on to the first item that comes into line, and moves to another item if you sweep onto it.
-3. A moment later the item is **ready**: the beam turns green, a ring appears around the item, and the controller
-   pulses. Flicks before that do not count, so ordinary arm movement does not pull things by accident.
+3. A moment later the item is **ready**: the beam turns green, a ring appears around the item, the controller
+   pulses and a click sounds. Flicks before that do not count, so ordinary arm movement does not pull things by accident.
 4. **Flick your wrist** toward yourself: a quick snap back or up (twisting the wrist does not count). The flick
    shapes the flight: pull straight back and the item comes straight at you; flick up and it lofts up and over into
    your hand; flick to the side and it swings that way.
@@ -50,7 +50,7 @@ under **Settings** on RETUBED's **Mods** page.
 | Flick Sensitivity | Medium | How small a flick launches the item. High = the smallest flick. |
 | Auto-Catch | On | Catch the item automatically if grip is still held when it arrives. |
 | Show Beam | On | The line from your hand to the targeted item, and the ring when it is ready. |
-| Sound | On | Plays the game's own distance-grab sound when an item is pulled. |
+| Sound | On | A rising hum while locking on, a click when the item is ready, and the game's own distance-grab sound when it is pulled. |
 | Max Mass (Mods page only) | 30 kg | Heavier items cannot be pulled. |
 | Debug Log (Mods page only) | Off | Writes to `LogOutput.log` why an item you point at cannot be pulled, and what you are pointing at when you squeeze grip and nothing locks on. |
 
