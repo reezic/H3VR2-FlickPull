@@ -57,16 +57,11 @@ under **Settings** on RETUBED's **Mods** page.
 
 ## Building
 
-1. In RETUBED, turn mods on once on the Mods page.
-2. Open PowerShell in this folder and run:
+1. In RETUBED, turn mods on to install BenInEx.
+2. Open PowerShell, navigate to the mod's source folder and run:
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File build.ps1 "<your RETUBED folder>"
    ```
 
 This makes `FlickPull.dll` and `Rezic-Flick_Pull-1.0.0.zip`. Rebuild after each RETUBED update.
-
-## Problems
-
-Check `recompdata\mods\BepInEx\LogOutput.log` for `Flick Pull loaded.` Each pull and catch is logged there too.
-When you report a problem, attach that file and say which RETUBED version you have.
