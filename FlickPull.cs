@@ -223,7 +223,8 @@ namespace FlickPull
                             return;
                         }
                     }
-                    if (to.magnitude > RangeFor(h.hand) * 1.25f || angle > LoseLockDegrees)
+                    float range = RangeFor(h.hand);
+                    if (to.magnitude > range * 1.1f || angle > LoseLockDegrees)
                     {
                         h.Release(); HideFeedback(h); return;
                     }
@@ -235,7 +236,9 @@ namespace FlickPull
                         Haptic(h.side, 0.45f, 0.04f);
                     }
                     DrawFeedback(h, origin, center, h.ready ? FeedbackState.Ready : FeedbackState.Locked);
-                    if (h.ready && Flicked(h, center))
+                    // never farther than the game's own distance grab reaches: the lock may hold a little past the range
+                    // (so it does not flicker at the edge), but a flick only pulls from within it
+                    if (h.ready && to.magnitude <= range && Flicked(h, center))
                     {
                         h.flick = h.velocity;
                         HideFeedback(h);
