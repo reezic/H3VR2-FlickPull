@@ -83,6 +83,7 @@ namespace FlickPull
         const float LoseLockDegrees = 40f;      // pointing this far away from a locked item lets it go
         const float MinRange = 0.45f;           // nearer items are left to the game's own grab
         const float CatchDistance = 0.14f;      // from the hand to the item's bounds
+        const float PassCatchDistance = 0.35f;  // an item this close that starts moving away is caught there
         const float MaxLaunchSpeed = 25f;
         const float TouchDistance = 0.04f;      // a surface this close to the item is what it rests on
         const float MaxSwing = 7f;              // m/s of flick-shaped sideways or upward launch
@@ -112,6 +113,10 @@ namespace FlickPull
             public float turn;                    // rad/s
             public LineRenderer beam;
             public bool caught;
+            public Storable stored;               // the target is in a GridStorage (a shelf, a bag): taken out on the flick
+            public Vector3 slot;                  // where it is stored
+            public float lastCatchDist, catchCheckAt;
+            public bool reportedMiss;
 
             public void Release()
             {
@@ -120,6 +125,7 @@ namespace FlickPull
                 body = null;
                 colliders = null;
                 caught = false;
+                stored = null;
             }
         }
 
@@ -131,6 +137,9 @@ namespace FlickPull
         {
             public Interactable main;
             public Rigidbody body;
+            public Storable stored;
+            public GridStorage grid;
+            public Vector3 slot;
             Collider[] solids;
 
             // the item's solid (non-trigger) colliders, for its outline
@@ -198,7 +207,7 @@ namespace FlickPull
                 ResetAll();
                 return;
             }
-            if (Time.unscaledTime > cacheClearAt) { cache.Clear(); cacheClearAt = Time.unscaledTime + 5f; }
+            if (Time.unscaledTime > cacheClearAt) { cache.Clear(); gridCache.Clear(); cacheClearAt = Time.unscaledTime + 5f; }
             if (driver == null) driver = FindFirstObjectByType<HandTrackingDriver>();
 
             Transform head = player.Head != null ? player.Head : player.transform;
@@ -220,8 +229,12 @@ namespace FlickPull
 
             if (h.hand.IsHoldingSomething)
             {
-                if (h.phase == Phase.Pulling && !h.caught && h.hand.HoldingInteractable == h.target)
-                    FlickPullPlugin.Log.LogInfo($"{h.side} hand caught {h.target.name}");
+                if (h.phase == Phase.Pulling && h.target != null)
+                {
+                    var held = h.hand.HoldingInteractable;
+                    FlickPullPlugin.Log.LogInfo(held == h.target ? $"{h.side} hand caught {h.target.name}"
+                        : $"{h.side} hand caught {h.target.name} (holding {(held != null ? held.name : "something")})");
+                }
                 h.Release();
                 HideBeam(h);
                 return;
@@ -245,6 +258,8 @@ namespace FlickPull
                     Candidate c = FindTarget(h, origin, dir, out Vector3 center);
                     h.target = c?.main;
                     h.body = c?.body;
+                    h.stored = c?.stored;
+                    h.slot = c != null ? c.slot : default;
                     if (h.target == null)
                     {
                         HideBeam(h);
@@ -264,8 +279,8 @@ namespace FlickPull
                 }
                 case Phase.Locked:
                 {
-                    if (!grip || !StillPullable(h.target, h.body)) { h.Release(); HideBeam(h); return; }
-                    Vector3 center = h.body.worldCenterOfMass;
+                    if (!grip || !StillValid(h)) { h.Release(); HideBeam(h); return; }
+                    Vector3 center = h.stored != null ? h.slot : h.body.worldCenterOfMass;
                     Vector3 to = center - origin;
                     float angle = Vector3.Angle(dir, to);
                     // before the flick, sweeping onto another item moves the lock to it
@@ -276,6 +291,8 @@ namespace FlickPull
                         {
                             h.target = c.main;
                             h.body = c.body;
+                            h.stored = c.stored;
+                            h.slot = c.slot;
                             Lock(h);
                             DrawBeam(h, origin, other, locked: true);
                             return;
@@ -299,8 +316,17 @@ namespace FlickPull
                         h.Release();
                         return;
                     }
-                    if (grip && FlickPullPlugin.AutoCatch.Value && !h.caught && DistanceToItem(h, h.hand.transform.position) < CatchDistance)
+                    float d = DistanceToItem(h, h.hand.transform.position);
+                    // catch when close, or at its closest pass if it is about to fly by (small items are fast)
+                    bool passing = d < PassCatchDistance && d > h.lastCatchDist + 0.002f;
+                    h.lastCatchDist = Mathf.Min(h.lastCatchDist, d);
+                    if (grip && FlickPullPlugin.AutoCatch.Value && !h.caught && (d < CatchDistance || passing))
                         Catch(h);
+                    else if (h.caught && !h.reportedMiss && Time.unscaledTime > h.catchCheckAt)
+                    {
+                        h.reportedMiss = true;
+                        FlickPullPlugin.Log.LogInfo($"{h.side} hand: catching {h.target.name} did not take (the game did not put it in the hand)");
+                    }
                     break;
                 }
             }
@@ -337,10 +363,14 @@ namespace FlickPull
 
             ranked.Clear();
             seen.Clear();
+            grids.Clear();
             for (int i = 0; i < n; i++)
             {
+                GridStorage g = GridOf(overlap[i]);
+                if (g != null) grids.Add(g);
                 Candidate c = Resolve(overlap[i]);
                 if (c == null || !seen.Add(c.body)) continue;
+                if (StoredIn(c.main) != null) continue;        // handled below with its storage
                 if (!StillPullable(c.main, c.body))
                 {
                     string why = WhyNot(c.main, c.body);
@@ -358,6 +388,18 @@ namespace FlickPull
                 if (c.main == h.target) score -= 3f;      // keep the current target unless another is clearly better
                 ranked.Add((score, c, center));
             }
+            foreach (var g in grids)
+                foreach (var c in StoredItems(g))
+                {
+                    Vector3 to = c.slot - origin;
+                    float dist = to.magnitude;
+                    if (dist < MinRange || dist > range) continue;
+                    float angle = Vector3.Angle(dir, to);
+                    if (angle > ConeDegrees && Vector3.Cross(dir, to).magnitude > NearTolerance) continue;
+                    float score = angle + dist * 0.8f;
+                    if (c.main == h.target) score -= 3f;
+                    ranked.Add((score, c, c.slot));
+                }
             ranked.Sort((a, b) => a.score.CompareTo(b.score));
             for (int i = 0; i < ranked.Count && i < 4; i++)
             {
@@ -387,7 +429,7 @@ namespace FlickPull
             else
             {
                 Interactable main = MainInteractable(it, body);
-                if (main == null) why = "no grab points";
+                if (main == null) why = GridOf(col) != null ? null : "no grab points";
                 else c = new Candidate { main = main, body = body };
             }
             if (why != null) Skip(it, why);
@@ -424,6 +466,108 @@ namespace FlickPull
         {
             if (!FlickPullPlugin.DebugLog.Value || it == null || !debugged.Add(it.GetInstanceID())) return;
             FlickPullPlugin.Log.LogInfo($"cannot pull {it.name}: {why}");
+        }
+
+        readonly HashSet<GridStorage> grids = new HashSet<GridStorage>();
+        readonly Dictionary<int, GridStorage> gridCache = new Dictionary<int, GridStorage>();
+        const BindingFlags AnyField = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        static readonly FieldInfo FAllStored = typeof(GridStorage).GetField("allStored", AnyField);
+
+        // the storage a collider belongs to, unless it is the player's own (pockets, backpack, harness)
+        GridStorage GridOf(Collider col)
+        {
+            int id = col.GetInstanceID();
+            if (gridCache.TryGetValue(id, out GridStorage g)) return g;
+            g = col.GetComponentInParent<GridStorage>();
+            if (g != null && OnPlayerOrEnemy(g.transform)) g = null;
+            gridCache[id] = g;
+            return g;
+        }
+
+        static Storable StoredIn(Interactable it)
+        {
+            if (it == null) return null;
+            var st = it.GetComponentInParent<Storable>();
+            return st != null && st.inStorage != null ? st : null;
+        }
+
+        static object Get(object o, string name)
+        {
+            if (o == null) return null;
+            var t = o.GetType();
+            var f = t.GetField(name, AnyField);
+            if (f != null) return f.GetValue(o);
+            var p = t.GetProperty(name, AnyField);
+            return p?.GetValue(o);
+        }
+
+        // what a GridStorage holds (GridStorage.allStored: one entry per item or stack) and where each one sits:
+        // its proxy if it has one, else the middle of its cells, as the game's own distance grab measures it
+        List<Candidate> StoredItems(GridStorage g)
+        {
+            var list = new List<Candidate>();
+            if (!(FAllStored?.GetValue(g) is IEnumerable entries)) return list;
+            foreach (object e in entries)
+            {
+                try
+                {
+                    object storage = Get(e, "storage");
+                    var st = Get(storage, "storable") as Storable;
+                    if (st == null && Get(Get(storage, "multiGrab"), "children") is IEnumerable kids)
+                        foreach (object k in kids) { st = Get(k, "Storable") as Storable; if (st != null) break; }
+                    if (st == null) continue;
+                    Interactable it = st.GetComponent<Interactable>() ?? st.GetComponentInParent<Interactable>() ?? st.GetComponentInChildren<Interactable>(true);
+                    Rigidbody body = it != null ? (it.GetComponentInParent<Rigidbody>() ?? st.GetComponentInChildren<Rigidbody>(true)) : null;
+                    Interactable main = it != null ? MainInteractable(it, body) : null;
+                    if (main == null || body == null) { Skip(it, "stored, but no grab points or rigidbody"); continue; }
+                    if (body.mass > FlickPullPlugin.MaxMass.Value) { Skip(main, $"too heavy ({body.mass:F1} kg)"); continue; }
+                    Vector3 slot = st.transform.position;
+                    if (Get(e, "proxy") is GameObject proxy && proxy != null) slot = proxy.transform.position;
+                    else if (Get(e, "min") is Vector2Int min && Get(e, "max") is Vector2Int max)
+                        slot = g.GridToWorld(new Vector2((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f));
+                    list.Add(new Candidate { main = main, body = body, stored = st, grid = g, slot = slot });
+                }
+                catch (Exception ex) { Skip(g.GetComponent<Interactable>(), "storage read failed: " + ex.Message); }
+            }
+            return list;
+        }
+
+        bool StillValid(Hand h)
+        {
+            if (h.stored != null) return h.target != null && h.stored != null && h.stored.inStorage != null && !h.target.IsBeingHeld;
+            return StillPullable(h.target, h.body);
+        }
+
+        // takes a stored item out of its storage with the game's own Remove, where it is stored, ready to fly
+        bool TakeOut(Hand h)
+        {
+            Storable st = h.stored;
+            h.stored = null;
+            try { st.inStorage.Remove(st); }
+            catch (Exception e)
+            {
+                FlickPullPlugin.Log.LogWarning($"could not take {h.target.name} out of storage: {e.GetType().Name}: {e.Message}");
+                return false;
+            }
+            Rigidbody body = h.target.GetComponentInParent<Rigidbody>();
+            if (body == null) body = h.body;
+            if (body == null) return false;
+            h.body = body;
+            if (!body.gameObject.activeInHierarchy) return false;
+            // where the player saw it: if Remove left it somewhere else, it starts from its slot
+            Vector3 off = h.slot - body.worldCenterOfMass;
+            if (off.sqrMagnitude > 0.3f * 0.3f)
+            {
+                body.transform.position += off;
+                Physics.SyncTransforms();
+            }
+            if (body.isKinematic)
+            {
+                body.isKinematic = false;
+                FlickPullPlugin.Log.LogInfo($"{h.target.name} was still kinematic after leaving storage; made it physical");
+            }
+            h.colliders = body.GetComponentsInChildren<Collider>();
+            return true;
         }
 
         float probedAt;
@@ -496,12 +640,33 @@ namespace FlickPull
         bool InSight(Vector3 origin, Candidate c, out string blocker)
         {
             blocker = null;
+            if (c.stored != null)
+                return ClearTo(origin, c.slot, new Bounds(c.slot, Vector3.one * 0.15f), c.grid.transform, ref blocker);
             Vector3 com = c.body.worldCenterOfMass;
             if (!c.Bounds(out Bounds b)) return Clear(origin, com, c.body, default, false, ref blocker);
             Vector3 top = b.center + Vector3.up * (b.extents.y * 0.8f);
             return Clear(origin, com, c.body, b, true, ref blocker)
                 || Clear(origin, top, c.body, b, true, ref blocker)
                 || Clear(origin, b.center, c.body, b, true, ref blocker);
+        }
+
+        bool ClearTo(Vector3 origin, Vector3 point, Bounds b, Transform storage, ref string blocker)
+        {
+            Vector3 d = point - origin;
+            float len = d.magnitude;
+            if (len < 0.01f) return true;
+            int n = Physics.RaycastNonAlloc(origin, d / len, rayHits, len, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < n; i++)
+            {
+                var col = rayHits[i].collider;
+                if (col == null || col.transform.IsChildOf(storage)) continue;
+                if (b.SqrDistance(rayHits[i].point) < TouchDistance * TouchDistance) continue;
+                if (col.GetComponentInParent<Player>() != null || col.GetComponentInParent<InteractionHand>() != null
+                    || col.GetComponentInParent<HandCollider>() != null) continue;
+                blocker = col.name;
+                return false;
+            }
+            return true;
         }
 
         bool Clear(Vector3 origin, Vector3 point, Rigidbody body, Bounds b, bool hasBounds, ref string blocker)
@@ -577,6 +742,7 @@ namespace FlickPull
 
         void Launch(Hand h)
         {
+            if (h.stored != null && !TakeOut(h)) { h.Release(); return; }
             Rigidbody b = h.body;
             Vector3 from = b.worldCenterOfMass;
             Vector3 to = h.hand.transform.position + Vector3.up * 0.05f;
@@ -602,6 +768,8 @@ namespace FlickPull
             h.launchedAt = Time.time;
             h.phase = Phase.Pulling;
             h.caught = false;
+            h.reportedMiss = false;
+            h.lastCatchDist = float.MaxValue;
             Haptic(h.side, 0.6f, 0.06f);
             if (FlickPullPlugin.Sound.Value) GameSound.PullSound(h.hand);
             FlickPullPlugin.Log.LogInfo($"{h.side} hand pulls {h.target.name} from {dist:F1} m ({h.flightTime:F2} s, swing {swing.magnitude:F1} m/s)");
@@ -647,6 +815,7 @@ namespace FlickPull
                 if (d < bestDist) { bestDist = d; best = gp; }
             }
             h.caught = true;
+            h.catchCheckAt = Time.unscaledTime + 0.15f;
             try
             {
                 h.body.linearVelocity = h.velocity;
