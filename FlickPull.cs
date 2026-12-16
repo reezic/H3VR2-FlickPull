@@ -426,6 +426,7 @@ namespace FlickPull
             if (it == null) { cache[id] = null; return null; }   // not an item at all: say nothing
             if (body == null) why = "no rigidbody";
             else if (OnPlayerOrEnemy(col.transform)) why = "on the player or an enemy";
+            else if (body.GetComponent<Joint>() != null) why = "hinged or jointed (a lid, door or lever)";
             else
             {
                 Interactable main = MainInteractable(it, body);
@@ -480,6 +481,7 @@ namespace FlickPull
             if (gridCache.TryGetValue(id, out GridStorage g)) return g;
             g = col.GetComponentInParent<GridStorage>();
             if (g != null && OnPlayerOrEnemy(g.transform)) g = null;
+            if (g != null && !g.isActiveAndEnabled) { gridCache.Remove(id); return null; }
             gridCache[id] = g;
             return g;
         }
@@ -620,12 +622,16 @@ namespace FlickPull
             return null;
         }
 
+        // parts of a live enemy's body: their worn and held gear sits under these. Loose Sosig gear (a dropped or
+        // shelved hard hat) has only its own Sosig wearable / weapon part and can be pulled.
+        static readonly HashSet<string> EnemyBody = new HashSet<string> { "Sosig", "SosigLink", "SosigBody", "SosigHand", "SosigInventory" };
+
         static bool OnPlayerOrEnemy(Transform t)
         {
             if (t.GetComponentInParent<Player>() != null || t.GetComponentInParent<InteractionHand>() != null) return true;
             for (Transform p = t; p != null; p = p.parent)
                 foreach (var comp in p.GetComponents<Component>())
-                    if (comp != null && comp.GetType().Name.StartsWith("Sosig", StringComparison.Ordinal)) return true;
+                    if (comp != null && EnemyBody.Contains(comp.GetType().Name)) return true;
             return false;
         }
 
@@ -641,7 +647,7 @@ namespace FlickPull
         {
             blocker = null;
             if (c.stored != null)
-                return ClearTo(origin, c.slot, new Bounds(c.slot, Vector3.one * 0.15f), c.grid.transform, ref blocker);
+                return ClearTo(origin, c.slot, new Bounds(c.slot, Vector3.one * 0.15f), c.body, ref blocker);
             Vector3 com = c.body.worldCenterOfMass;
             if (!c.Bounds(out Bounds b)) return Clear(origin, com, c.body, default, false, ref blocker);
             Vector3 top = b.center + Vector3.up * (b.extents.y * 0.8f);
@@ -670,7 +676,7 @@ namespace FlickPull
             }
         }
 
-        bool ClearTo(Vector3 origin, Vector3 point, Bounds b, Transform storage, ref string blocker)
+        bool ClearTo(Vector3 origin, Vector3 point, Bounds b, Rigidbody body, ref string blocker)
         {
             Vector3 d = point - origin;
             float len = d.magnitude;
@@ -679,7 +685,7 @@ namespace FlickPull
             for (int i = 0; i < n; i++)
             {
                 var col = rayHits[i].collider;
-                if (col == null || col.transform.IsChildOf(storage)) continue;
+                if (col == null || (body != null && col.attachedRigidbody == body)) continue;
                 if (b.SqrDistance(rayHits[i].point) < TouchDistance * TouchDistance) continue;
                 if (col.GetComponentInParent<Player>() != null || col.GetComponentInParent<InteractionHand>() != null
                     || col.GetComponentInParent<HandCollider>() != null) continue;
