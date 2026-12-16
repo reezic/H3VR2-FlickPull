@@ -28,8 +28,9 @@ It adds a point-and-flick pickup:
 4. Keep holding grip and you catch it (Auto-Catch). With Auto-Catch off, squeeze again as it arrives.
 
 The game's own distance grab (hold **B / Y**, point, grip) still works. Flick Pull stays idle while B / Y is held, and
-while your hand is close enough to grab something normally. Held items, items on your body, items in storage
-(kinematic), enemies and items over the mass limit are never pulled.
+while your hand is close enough to grab something normally. Items can also be pulled out of storage, such as
+bags and supply pods. Held items, items on your body or in your own storage, enemies and their gear, parts hinged
+to something else (lids, doors, levers) and items over the mass limit are never pulled.
 
 ## Settings
 

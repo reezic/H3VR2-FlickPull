@@ -354,7 +354,7 @@ namespace FlickPull
         {
             h.phase = Phase.Locked;
             h.lockedAt = Time.unscaledTime;
-            h.colliders = h.body.GetComponentsInChildren<Collider>();
+            h.colliders = h.body != null ? h.body.GetComponentsInChildren<Collider>() : null;   // a stored gun has no body yet
             Haptic(h.side, 0.35f, 0.03f);
         }
 
