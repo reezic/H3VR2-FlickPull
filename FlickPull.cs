@@ -43,6 +43,7 @@ namespace FlickPull
         internal static ConfigEntry<Sensitivity> FlickSensitivity;
         internal static ConfigEntry<bool> AutoCatch;
         internal static ConfigEntry<bool> ShowBeam;
+        internal static ConfigEntry<bool> Sound;
         internal static ConfigEntry<float> MaxMass;
         internal static ConfigEntry<bool> DebugLog;
 
@@ -57,6 +58,7 @@ namespace FlickPull
             AutoCatch = Config.Bind("General", "Auto-Catch", true,
                 "Catch the item when it reaches your hand if grip is still held. Off: squeeze again to catch it yourself.");
             ShowBeam = Config.Bind("General", "Show Beam", true, "Draw a thin line from your hand to the item you are pointing at.");
+            Sound = Config.Bind("General", "Sound", true, "Play the game's distance-grab sound when an item is pulled.");
             MaxMass = Config.Bind("Advanced", "Max Mass", 30f,
                 new ConfigDescription("Heavier items (kg) cannot be pulled.", new AcceptableValueRange<float>(1f, 200f)));
             DebugLog = Config.Bind("Advanced", "Debug Log", false,
@@ -82,6 +84,7 @@ namespace FlickPull
         const float MinRange = 0.45f;           // nearer items are left to the game's own grab
         const float CatchDistance = 0.14f;      // from the hand to the item's bounds
         const float MaxLaunchSpeed = 25f;
+        const float TouchDistance = 0.04f;      // a surface this close to the item is what it rests on
         const float MaxSwing = 7f;              // m/s of flick-shaped sideways or upward launch
 
         // flick thresholds per sensitivity: hand speed toward the player (m/s), wrist turn (rad/s)
@@ -124,7 +127,26 @@ namespace FlickPull
         readonly Hand right = new Hand { side = Footlong.Input.XRHand.Right };
 
         // what a collider belongs to; null entry = not pullable (part of the player, an enemy, no item)
-        sealed class Candidate { public Interactable main; public Rigidbody body; }
+        sealed class Candidate
+        {
+            public Interactable main;
+            public Rigidbody body;
+            Collider[] solids;
+
+            // the item's solid (non-trigger) colliders, for its outline
+            public bool Bounds(out Bounds b)
+            {
+                if (solids == null) solids = body.GetComponentsInChildren<Collider>();
+                b = default;
+                bool any = false;
+                foreach (var c in solids)
+                {
+                    if (c == null || !c.enabled || c.isTrigger) continue;
+                    if (!any) { b = c.bounds; any = true; } else b.Encapsulate(c.bounds);
+                }
+                return any;
+            }
+        }
         readonly Dictionary<int, Candidate> cache = new Dictionary<int, Candidate>();
         float cacheClearAt;
 
@@ -334,7 +356,11 @@ namespace FlickPull
             ranked.Sort((a, b) => a.score.CompareTo(b.score));
             for (int i = 0; i < ranked.Count && i < 4; i++)
             {
-                if (!InSight(origin, ranked[i].center, ranked[i].c.body)) continue;
+                if (!InSight(origin, ranked[i].c, out string blocker))
+                {
+                    Skip(ranked[i].c.main, "out of sight, blocked by " + blocker);
+                    continue;
+                }
                 bestCenter = ranked[i].center;
                 return ranked[i].c;
             }
@@ -420,9 +446,22 @@ namespace FlickPull
                 && !body.isKinematic && body.mass <= FlickPullPlugin.MaxMass.Value;
         }
 
-        bool InSight(Vector3 origin, Vector3 center, Rigidbody body)
+        // visible if a line reaches its centre, its top or its middle; anything touching the item (the shelf or
+        // table it rests on) does not count as in the way
+        bool InSight(Vector3 origin, Candidate c, out string blocker)
         {
-            Vector3 d = center - origin;
+            blocker = null;
+            Vector3 com = c.body.worldCenterOfMass;
+            if (!c.Bounds(out Bounds b)) return Clear(origin, com, c.body, default, false, ref blocker);
+            Vector3 top = b.center + Vector3.up * (b.extents.y * 0.8f);
+            return Clear(origin, com, c.body, b, true, ref blocker)
+                || Clear(origin, top, c.body, b, true, ref blocker)
+                || Clear(origin, b.center, c.body, b, true, ref blocker);
+        }
+
+        bool Clear(Vector3 origin, Vector3 point, Rigidbody body, Bounds b, bool hasBounds, ref string blocker)
+        {
+            Vector3 d = point - origin;
             float len = d.magnitude;
             if (len < 0.01f) return true;
             int n = Physics.RaycastNonAlloc(origin, d / len, rayHits, len, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
@@ -430,8 +469,10 @@ namespace FlickPull
             {
                 var col = rayHits[i].collider;
                 if (col == null || col.attachedRigidbody == body) continue;
+                if (hasBounds && b.SqrDistance(rayHits[i].point) < TouchDistance * TouchDistance) continue;
                 if (col.GetComponentInParent<Player>() != null || col.GetComponentInParent<InteractionHand>() != null
                     || col.GetComponentInParent<HandCollider>() != null) continue;
+                blocker = col.name;
                 return false;
             }
             return true;
@@ -517,6 +558,7 @@ namespace FlickPull
             h.phase = Phase.Pulling;
             h.caught = false;
             Haptic(h.side, 0.6f, 0.06f);
+            if (FlickPullPlugin.Sound.Value) GameSound.PullSound(h.hand);
             FlickPullPlugin.Log.LogInfo($"{h.side} hand pulls {h.target.name} from {dist:F1} m ({h.flightTime:F2} s, swing {swing.magnitude:F1} m/s)");
         }
 
@@ -668,6 +710,94 @@ namespace FlickPull
     }
 
     // ------------------------------------------------------------------------------------------------------------
+    // Sound: the game's own distance-grab sound, played through its FMOD Audio singleton. Found by reflection
+    // (the sound fields on the hand by name, Audio.PlaySound(EventReference, Transform)), so a game update that
+    // renames them only silences the mod instead of breaking it.
+    // ------------------------------------------------------------------------------------------------------------
+    static class GameSound
+    {
+        const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+        static bool looked, failed;
+        static FieldInfo soundField;
+        static MethodInfo play;
+        static Func<object> audio;
+
+        public static void PullSound(InteractionHand hand)
+        {
+            if (failed) return;
+            try
+            {
+                if (!looked) Look();
+                if (failed) return;
+                object evt = soundField.GetValue(hand);
+                var isNull = evt?.GetType().GetProperty("IsNull", Any);
+                if (evt == null || (isNull != null && (bool)isNull.GetValue(evt))) return;
+                object a = audio();
+                if (a != null) play.Invoke(a, new object[] { evt, hand.transform });
+            }
+            catch (Exception e)
+            {
+                failed = true;
+                FlickPullPlugin.Log.LogWarning("pull sound off: " + (e.InnerException ?? e).Message);
+            }
+        }
+
+        static void Look()
+        {
+            looked = true;
+            failed = true;
+            // the hand's sound fields; the distance-grab one by its name
+            var sounds = new List<FieldInfo>();
+            for (Type t = typeof(InteractionHand); t != null && t != typeof(MonoBehaviour); t = t.BaseType)
+                foreach (var f in t.GetFields(Any & ~BindingFlags.Static | BindingFlags.DeclaredOnly))
+                    if (f.FieldType.Name == "EventReference") sounds.Add(f);
+            foreach (string word in new[] { "distan", "pull", "yank", "grab" })
+            {
+                soundField = sounds.Find(f => f.Name.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0);
+                if (soundField != null) break;
+            }
+            string names = string.Join(", ", sounds.ConvertAll(f => f.Name));
+            if (soundField == null)
+            {
+                FlickPullPlugin.Log.LogInfo($"no distance-grab sound found on the hand (its sounds: {(names.Length > 0 ? names : "none")})");
+                return;
+            }
+            // Audio.PlaySound(EventReference, Transform) and Singleton<Audio>.I
+            Type audioType = null;
+            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                if (!asm.GetName().Name.StartsWith("Footlong", StringComparison.Ordinal)) continue;
+                Type[] types;
+                try { types = asm.GetTypes(); } catch (ReflectionTypeLoadException e) { types = e.Types; }
+                foreach (var x in types)
+                    if (x != null && x.Name == "Audio" && FindPlay(x) != null) { audioType = x; break; }
+                if (audioType != null) break;
+            }
+            if (audioType == null) { FlickPullPlugin.Log.LogInfo("no Audio.PlaySound(EventReference, Transform) found: no pull sound"); return; }
+            play = FindPlay(audioType);
+            Type single = typeof(Singleton<>).MakeGenericType(audioType);
+            var prop = single.GetProperty("I", Any);
+            var field = single.GetField("I", Any);
+            if (prop != null) audio = () => prop.GetValue(null);
+            else if (field != null) audio = () => field.GetValue(null);
+            else { FlickPullPlugin.Log.LogInfo("no Singleton<Audio>.I: no pull sound"); return; }
+            failed = false;
+            FlickPullPlugin.Log.LogInfo($"pull sound: InteractionHand.{soundField.Name} (hand sounds: {names})");
+        }
+
+        static MethodInfo FindPlay(Type t)
+        {
+            foreach (var m in t.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                if (m.Name != "PlaySound") continue;
+                var ps = m.GetParameters();
+                if (ps.Length == 2 && ps[0].ParameterType.Name == "EventReference" && ps[1].ParameterType == typeof(Transform)) return m;
+            }
+            return null;
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
     // The in-game settings tab (VendOS > ConfiguR), built with the game's own row prefabs through RETUBED's
     // ConfiguR.PortPagesRequested hook. If a RETUBED version lacks the hook, the settings stay on the Mods page.
     // ------------------------------------------------------------------------------------------------------------
@@ -736,6 +866,11 @@ namespace FlickPull
             beam.SetValues("Show Beam", "Off", "On", () => FlickPullPlugin.ShowBeam.Value ? 1f : 0f);
             beam.OnChange.AddListener(v => { if (FlickPullPlugin.ShowBeam.Value != v) FlickPullPlugin.ShowBeam.Value = v; });
 
+            var sound = c.PortAddRow(Key, c.PortTogglePrefab);
+            sound.SetValues("Sound", "Off", "On", () => FlickPullPlugin.Sound.Value ? 1f : 0f);
+            sound.OnChange.AddListener(v => { if (FlickPullPlugin.Sound.Value != v) FlickPullPlugin.Sound.Value = v; });
+
+            dependents.Add(sound);
             dependents.Add(range);
             dependents.Add(sens);
             dependents.Add(autoCatch);

@@ -43,6 +43,7 @@ under **Settings** on RETUBED's **Mods** page.
 | Flick Sensitivity | Medium | How small a flick launches the item. High = the smallest flick. |
 | Auto-Catch | On | Catch the item automatically if grip is still held when it arrives. |
 | Show Beam | On | The line from your hand to the targeted item. |
+| Sound | On | Plays the game's own distance-grab sound when an item is pulled. |
 | Max Mass (Mods page only) | 30 kg | Heavier items cannot be pulled. |
 | Debug Log (Mods page only) | Off | Writes to `LogOutput.log` why an item you point at cannot be pulled. |
 
