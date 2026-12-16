@@ -58,12 +58,3 @@ This makes `FlickPull.dll` and `Rezic-Flick_Pull-1.0.0.zip`. Rebuild after each 
 
 Check `recompdata\mods\BepInEx\LogOutput.log` for `Flick Pull loaded.` Each pull and catch is logged there too.
 When you report a problem, attach that file and say which RETUBED version you have.
-
-## Tuning
-
-The feel is set by constants at the top of `FlickPullBehaviour` in `FlickPull.cs`:
-
-- `ConeDegrees`: how forgiving the aim is.
-- `FlickSpeed` / `FlickTurn`: the flick thresholds for each sensitivity.
-- `CatchDistance`: how close the item must get to your hand to be caught.
-- The flight time in `Launch` (0.45 to 1 s, longer for far items).
