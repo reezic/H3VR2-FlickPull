@@ -45,29 +45,14 @@ under **Settings** on RETUBED's **Mods** page.
 
 ## Building
 
-You need RETUBED with mods turned on once (the Mods page installs BepInEx). No SDK is needed: RETUBED ships a C#
-compiler and a .NET runtime. Open PowerShell in this folder, put your RETUBED folder in the first line, and paste the
-whole script. This is the build script from RETUBED's `docs/MODDING.md`.
+1. In RETUBED, turn mods on once on the Mods page.
+2. Open PowerShell in this folder and run:
 
-```powershell
-$R = '<your RETUBED folder>'
-$managed = "$R\recompdata\game\RETUBED_Data\Managed"
-$core = "$R\recompdata\mods\BepInEx\core"
-$refs = @(Get-ChildItem "$managed\*.dll") + @(Get-Item "$core\BepInEx.dll", "$core\0Harmony.dll") |
-    ForEach-Object { '-r:"' + $_.FullName + '"' }
-@('-nologo', '-nostdlib+', '-target:library', '-optimize+', '-langversion:9.0',
-  '-nowarn:CS1701,CS1702', '-out:FlickPull.dll') + $refs + 'FlickPull.cs' | Set-Content FlickPull.rsp
-$env:DOTNET_ROOT = "$R\app\dotnet"; $env:DOTNET_MULTILEVEL_LOOKUP = '0'; $env:DOTNET_ROLL_FORWARD = 'Major'
-& "$R\app\dotnet\dotnet.exe" "$R\app\tools\roslyn\tasks\net6.0\bincore\csc.dll" -noconfig '@FlickPull.rsp'
-```
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File build.ps1 "<your RETUBED folder>"
+   ```
 
-This writes `FlickPull.dll`. Rebuild after each RETUBED update.
-
-To make the release zip from the same folder:
-
-```powershell
-Compress-Archive -Force -Path FlickPull.dll, manifest.json, README.md -DestinationPath Rezic-Flick_Pull-1.0.0.zip
-```
+This makes `FlickPull.dll` and `Rezic-Flick_Pull-1.0.0.zip`. Rebuild after each RETUBED update.
 
 ## Problems
 
@@ -82,16 +67,3 @@ The feel is set by constants at the top of `FlickPullBehaviour` in `FlickPull.cs
 - `FlickSpeed` / `FlickTurn`: the flick thresholds for each sensitivity.
 - `CatchDistance`: how close the item must get to your hand to be caught.
 - The flight time in `Launch` (0.45 to 1 s, longer for far items).
-
-## How it works
-
-- **Aiming.** Flick Pull aims along the game's own distance-grab line. It looks for items in a cone on the game's
-  hover layers and needs a clear line of sight.
-- **Velocity.** Hand speed is measured in tracking space, so walking, snap-turning and teleporting are never read as
-  a flick.
-- **Flight.** The launch is a ballistic arc to your hand. The item is steered gently during the flight in case your
-  hand moves.
-- **Catching.** The catch uses the game's own `InteractionHand.ForceGrab` at the item's grab point nearest your hand.
-- **Code it uses.** Only the game's own assemblies and Unity, never RETUBED's `PortTest` code. The in-game tab comes
-  from RETUBED's `ConfiguR.PortPagesRequested` hook, which is part of the rebuilt game assembly. Without that hook the
-  settings stay on the Mods page.
