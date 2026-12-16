@@ -650,12 +650,32 @@ namespace FlickPull
                 || Clear(origin, b.center, c.body, b, true, ref blocker);
         }
 
+        // what blocks the view: everything except the game's invisible walls for the player and its trigger layers
+        // (the same set RETUBED ignores for camera focus). DistantGrabBlocker still blocks, as it does for the
+        // game's own distance grab.
+        static int sightMask;
+        static int SightMask
+        {
+            get
+            {
+                if (sightMask != 0) return sightMask;
+                int m = Physics.DefaultRaycastLayers;
+                foreach (string name in new[] { "Ignore Raycast", "CharacterController", "InteractionTrigger", "TriggerPin",
+                    "TriggerSocket", "PlayerBarrier", "TeleportBlocker", "PlayerBarrierWalkable", "ProjectileBlocker" })
+                {
+                    int l = LayerMask.NameToLayer(name);
+                    if (l >= 0) m &= ~(1 << l);
+                }
+                return sightMask = m;
+            }
+        }
+
         bool ClearTo(Vector3 origin, Vector3 point, Bounds b, Transform storage, ref string blocker)
         {
             Vector3 d = point - origin;
             float len = d.magnitude;
             if (len < 0.01f) return true;
-            int n = Physics.RaycastNonAlloc(origin, d / len, rayHits, len, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            int n = Physics.RaycastNonAlloc(origin, d / len, rayHits, len, SightMask, QueryTriggerInteraction.Ignore);
             for (int i = 0; i < n; i++)
             {
                 var col = rayHits[i].collider;
@@ -674,7 +694,7 @@ namespace FlickPull
             Vector3 d = point - origin;
             float len = d.magnitude;
             if (len < 0.01f) return true;
-            int n = Physics.RaycastNonAlloc(origin, d / len, rayHits, len, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            int n = Physics.RaycastNonAlloc(origin, d / len, rayHits, len, SightMask, QueryTriggerInteraction.Ignore);
             for (int i = 0; i < n; i++)
             {
                 var col = rayHits[i].collider;
