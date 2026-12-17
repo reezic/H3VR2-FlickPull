@@ -8,11 +8,30 @@ An unofficial fan mod. Not affiliated with or endorsed by RUST LTD, RETUBED, or 
 
 Built for **RETUBED 0.2.14**, game build **v200596** ("Update 2 - Patch 2").
 
+&nbsp;
+
 ## Installing
 
-1. In RETUBED, open the **Mods** page and check **Mods on** (the first time, RETUBED downloads BepInEx).
+First, you need to build the dll:
+
+1. In RETUBED, turn mods on to install BenInEx.
+2. Open PowerShell in the mod's source folder and run:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File build.ps1 "<your RETUBED folder>"
+   ```
+
+This makes `FlickPull.dll` and `Rezic-Flick_Pull-1.0.0.zip`.
+
+&nbsp;
+
+You can now install the mod:
+
+1. In RETUBED, open the **Mods**.
 2. Drop `Rezic-Flick_Pull-1.0.0.zip` (or `FlickPull.dll`) on the Mods page, or press **Install...**.
 3. Make sure Flick Pull is checked and press **Play**.
+
+&nbsp;
 
 ## What it does
 
@@ -24,6 +43,8 @@ Flick Pull lets you point at items and pull them toward you, similar to the grav
 4. If **Auto-Catch** is on, keep holding grip and you catch it. If it's off, squeeze grip again as it arrives.
 
 Flick straight back for a direct pull, or flick up to lob it in an arc.
+
+&nbsp;
 
 ## Settings
 
@@ -41,14 +62,3 @@ under **Settings** on RETUBED's **Mods** page.
 | Sound | On | Plays the game's own distance-grab sound when an item is pulled. |
 | Max Mass (Mods page only) | 30 kg | Heavier items cannot be pulled. |
 | Debug Log (Mods page only) | Off | Writes to `LogOutput.log` why an item you point at cannot be pulled, and what you are pointing at when you squeeze grip and nothing locks on. |
-
-## Building
-
-1. In RETUBED, turn mods on to install BenInEx.
-2. Open PowerShell, navigate to the mod's source folder and run:
-
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File build.ps1 "<your RETUBED folder>"
-   ```
-
-This makes `FlickPull.dll` and `Rezic-Flick_Pull-1.0.0.zip`.
