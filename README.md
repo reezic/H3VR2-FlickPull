@@ -58,7 +58,7 @@ under **Settings** on RETUBED's **Mods** page.
 | Lock Time | 0.15 s | How long an item must stay locked before a flick pulls it. The beam fades from orange to green meanwhile. In-game: 0.05 to 0.3 s; on the Mods page any value from 0.05 to 0.5 s. |
 | Auto-Catch | On | Catch the item automatically if grip is still held when it arrives. |
 | Show Beam | On | The line from your hand to the targeted item. |
-| Highlight | On | Tints the targeted item in the beam's colours. |
+| Highlight | On | Lights up the targeted item with an outline and a soft glow, in the beam's colours. |
 | Sound | On | Plays the game's own distance-grab sound when an item is pulled. |
 | Max Mass (Mods page only) | 30 kg | Heavier items cannot be pulled. |
 | Debug Log (Mods page only) | Off | Writes to `LogOutput.log` why an item you point at cannot be pulled, and what you are pointing at when you squeeze grip and nothing locks on. |
