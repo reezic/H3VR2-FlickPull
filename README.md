@@ -27,7 +27,7 @@ This makes `FlickPull.dll` and `Rezic-Flick_Pull-1.0.0.zip`.
 
 You can now install the mod:
 
-1. In RETUBED, open the **Mods**.
+1. In RETUBED, open the **Mods** menu.
 2. Drop `Rezic-Flick_Pull-1.0.0.zip` (or `FlickPull.dll`) on the Mods page, or press **Install...**.
 3. Make sure Flick Pull is checked and press **Play**.
 
