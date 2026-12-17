@@ -1,4 +1,4 @@
-// Flick Pull 1.0.0 by Rezic - a BepInEx 5 plugin for RETUBED (Hot Dogs, Horseshoes & Hand Grenades 2 on PC VR).
+// Flick Pull by Rezic - a BepInEx 5 plugin for RETUBED (Hot Dogs, Horseshoes & Hand Grenades 2 on PC VR).
 //
 // Point an empty hand at an item, squeeze grip to lock on, wait for the ready signal, then flick your wrist back:
 // the item flies to your hand along an arc shaped by the flick and is caught if you keep holding grip.
@@ -17,17 +17,18 @@ using UnityEngine;
 
 [assembly: System.Reflection.AssemblyCompany("Rezic")]
 [assembly: System.Reflection.AssemblyTitle("Flick Pull")]
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion(FlickPull.FlickPullPlugin.Version + ".0")]
 [assembly: System.Reflection.AssemblyDescription("Point at an item, squeeze grip, flick your wrist: the item flies to your hand.")]
 
 namespace FlickPull
 {
     public enum Sensitivity { Low, Medium, High }
 
-    [BepInPlugin(Guid, "Flick Pull", "1.0.0")]
+    [BepInPlugin(Guid, "Flick Pull", Version)]
     public sealed class FlickPullPlugin : BaseUnityPlugin
     {
         public const string Guid = "flickpull.retubed";
+        public const string Version = "1.1.0"; // keep in step with manifest.json
 
         internal static ManualLogSource Log;
         internal static ConfigEntry<bool> Enabled;

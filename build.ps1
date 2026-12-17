@@ -13,5 +13,8 @@ $refs = @(Get-ChildItem "$managed\*.dll") + @(Get-Item "$core\BepInEx.dll", "$co
 $env:DOTNET_ROOT = "$R\app\dotnet"; $env:DOTNET_MULTILEVEL_LOOKUP = '0'; $env:DOTNET_ROLL_FORWARD = 'Major'
 & "$R\app\dotnet\dotnet.exe" "$R\app\tools\roslyn\tasks\net6.0\bincore\csc.dll" -noconfig '@FlickPull.rsp'
 if ($LASTEXITCODE -ne 0) { throw "Build failed." }
-Compress-Archive -Force -Path FlickPull.dll, manifest.json, README.md -DestinationPath Rezic-Flick_Pull-1.0.0.zip
-Write-Host "Built FlickPull.dll and Rezic-Flick_Pull-1.0.0.zip"
+$version = (Get-Content manifest.json -Raw | ConvertFrom-Json).version_number
+if ((Get-Content Plugin.cs -Raw) -notmatch ('Version = "' + [regex]::Escape($version) + '"')) { throw "Version in Plugin.cs does not match manifest.json ($version)." }
+$zip = "Rezic-Flick_Pull-$version.zip"
+Compress-Archive -Force -Path FlickPull.dll, manifest.json, README.md -DestinationPath $zip
+Write-Host "Built FlickPull.dll and $zip"
