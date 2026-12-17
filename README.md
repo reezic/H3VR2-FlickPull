@@ -27,7 +27,7 @@ Built for **RETUBED 0.2.14**, game build **v200596** ("Update 2 - Patch 2").
 
 First, you need to build the dll:
 
-1. In RETUBED, turn mods on to install BenInEx.
+1. In RETUBED, turn mods on to install BepInEx.
 2. Open PowerShell in the mod's source folder and run:
 
    ```powershell
