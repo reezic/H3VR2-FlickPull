@@ -1,19 +1,16 @@
 // The highlight on the item the hand points at, in the beam's colours: faint white while aiming, orange to green
 // while locking, a flash when ready, then green.
 //
-// Each part of the item gets four copies of its mesh, drawn with one of two shaders, whichever the game's build has:
+// A clean, two-layer highlight. Each part of the item gets two copies of its mesh:
+//   glow     on the item itself: its edges light up (fresnel), the rest is untouched
+//   outline  the whole item grown by a few millimetres about its own centre, showing only its back faces: a thin
+//            line just outside the silhouette (grown as one piece, so all parts line up into a single edge)
+// Both additive, so they glow rather than paint over the item. A very slight pulse while aiming and when ready; the
+// ready flash briefly brightens it. Colours update every frame, so the orange-to-green fade is smooth.
 //
-// URP's own Unlit shader, reconfigured from code:
-//   tint     the item itself, lightly lit up (additive)
-//   outline  a slightly larger copy showing only its back faces: a crisp line around the silhouette
-//   halo 1/2 larger, fainter back-face copies: a soft glow around the silhouette
-// All additive, so they glow rather than paint over the item. The halo breathes while aiming and when ready, and
-// blooms out on the ready flash. Colours update every frame, so the orange-to-green fade is smooth.
-//
-// Or the game's own fresnel shader (Shader Graphs/Unlit_Fresnel): it glows at an object's edges and is clear in the
-// middle, so on the item it is a rim glow, and on the larger copies a halo around the silhouette. A copy of one of the
-// game's own materials with that shader is used, so it keeps the game's settings; its colour properties are set to
-// the beam's colour, and all its properties are written to the log once, for tuning.
+// Drawn with whichever the game's build has: URP's own Unlit shader (reconfigured from code; the glow layer is then a
+// faint even tint), or the game's own fresnel shader (Shader Graphs/Unlit_Fresnel, from the game's FresnelHighlight
+// material, set to additive, with its rim tightened so only the edges glow).
 //
 // Without either, it falls back to a see-through tint with the beam's material.
 //
@@ -35,17 +32,18 @@ namespace FlickPull
         const int MaxHighlightParts = 16;
         const float FallbackAlpha = 0.3f;
 
-        // the layers: how far each copy reaches past the item (m), and how bright it is
-        static readonly float[] LayerReach = { 0f, 0.004f, 0.015f, 0.035f };
-        static readonly float[] LayerGlow = { 0.12f, 0.9f, 0.32f, 0.14f };
-        static readonly CullMode[] LayerCull = { CullMode.Back, CullMode.Front, CullMode.Front, CullMode.Front };
-        const int LayerCount = 4;
+        // the layers: glow (on the item) and outline (just outside it)
+        const float OutlineReach = 0.003f;        // m past the item's surface
+        const float GlowStrength = 0.55f;         // edge glow (fresnel); with URP Unlit an even tint, so much fainter:
+        const float TintStrength = 0.1f;
+        const float OutlineStrength = 0.75f;
+        const float RimTightness = 4f;            // the fresnel rim power: higher = only the very edges glow
+        static readonly CullMode[] LayerCull = { CullMode.Back, CullMode.Front };
+        const int LayerCount = 2;
 
         sealed class Part
         {
             public Transform source;
-            public Vector3 center;                 // the mesh's centre, in the source's space
-            public float size;                     // its average half-size, in the source's space
             public Transform[] copies;
             public MeshRenderer[] renderers;
         }
@@ -56,7 +54,9 @@ namespace FlickPull
             public readonly List<Part> parts = new List<Part>();
             public bool shown;
             public Material[] mats;                // one per layer, per hand (colours change every frame)
-            public float bloom;                    // 0..1: the ready flash, pushing the halo out
+            public Transform root;                 // the item: the outline grows about its centre
+            public Vector3 center;                 // the item's centre, in the root's space
+            public float size;                     // the item's average half-size, in the root's space
         }
 
         readonly Highlight leftHighlight = new Highlight(), rightHighlight = new Highlight();
@@ -82,8 +82,7 @@ namespace FlickPull
             if (!lookTried) FindShader();
             if (hl.target != h.target) Build(hl, h);
 
-            float breathe = 1f + 0.18f * Mathf.Sin(Time.unscaledTime * 4.5f);
-            hl.bloom = flash;
+            float pulse = 1f + 0.08f * Mathf.Sin(Time.unscaledTime * 4f);
             foreach (var p in hl.parts)
             {
                 bool on = p.source != null && p.source.gameObject.activeInHierarchy;
@@ -94,9 +93,8 @@ namespace FlickPull
             {
                 for (int i = 0; i < LayerCount; i++)
                 {
-                    // with the fresnel shader the item's own layer is its edge glow, not a faint tint: brighter
-                    float layerGlow = look == Look.Fresnel && i == 0 ? 0.8f : LayerGlow[i];
-                    float glow = layerGlow * strength * (i >= 2 ? breathe : 1f) * (1f + 1.2f * flash);
+                    float layerGlow = i == 1 ? OutlineStrength : look == Look.Fresnel ? GlowStrength : TintStrength;
+                    float glow = layerGlow * strength * pulse * (1f + 0.8f * flash);
                     SetGlow(hl.mats[i], c, glow, i);
                 }
             }
@@ -218,6 +216,7 @@ namespace FlickPull
                     var f = fresnelBase != null ? new Material(fresnelBase) : new Material(fresnel);
                     f.name = "FlickPull.Highlight." + i;
                     Additive(f, LayerCull[i]);
+                    if (i == 0 && f.HasProperty("_RimPower")) f.SetFloat("_RimPower", RimTightness);
                     SetGlow(f, Color.black, 0f, i);
                     mats[i] = f;
                     continue;
@@ -246,18 +245,18 @@ namespace FlickPull
             int layers = fancy ? LayerCount : 1;
 
             Transform item = h.body != null ? h.body.transform : h.target.transform;
+            Bounds itemBounds = default;
+            bool any = false;
             foreach (var mr in item.GetComponentsInChildren<MeshRenderer>())
             {
                 if (hl.parts.Count >= MaxHighlightParts) break;
                 if (mr == null || !mr.enabled || mr.transform.IsChildOf(highlightRoot)) continue;
                 var mf = mr.GetComponent<MeshFilter>();
                 if (mf == null || mf.sharedMesh == null) continue;
-                Bounds mb = mf.sharedMesh.bounds;
+                if (!any) { itemBounds = mr.bounds; any = true; } else itemBounds.Encapsulate(mr.bounds);
                 var part = new Part
                 {
                     source = mr.transform,
-                    center = mb.center,
-                    size = Mathf.Max(0.005f, (mb.extents.x + mb.extents.y + mb.extents.z) / 3f),
                     copies = new Transform[layers],
                     renderers = new MeshRenderer[layers],
                 };
@@ -278,6 +277,12 @@ namespace FlickPull
                 }
                 hl.parts.Add(part);
             }
+            // the item's centre and size, kept in its own space so they follow it
+            hl.root = item;
+            hl.center = item.InverseTransformPoint(itemBounds.center);
+            Vector3 ls = item.lossyScale;
+            float scale = Mathf.Max(1e-4f, (Mathf.Abs(ls.x) + Mathf.Abs(ls.y) + Mathf.Abs(ls.z)) / 3f);
+            hl.size = Mathf.Max(0.01f, (itemBounds.extents.x + itemBounds.extents.y + itemBounds.extents.z) / 3f) / scale;
         }
 
         // the copies follow the item's parts, after everything else has moved this frame; each shell is grown about
@@ -290,22 +295,29 @@ namespace FlickPull
 
         static void Follow(Highlight hl)
         {
-            if (!hl.shown) return;
+            if (!hl.shown || hl.root == null) return;
+            // the outline: the whole item grown by OutlineReach about its centre, as one piece
+            Vector3 pivot = hl.root.TransformPoint(hl.center);
+            Vector3 rs = hl.root.lossyScale;
+            float worldSize = hl.size * (Mathf.Abs(rs.x) + Mathf.Abs(rs.y) + Mathf.Abs(rs.z)) / 3f;
+            float k = Mathf.Min(1f + OutlineReach / Mathf.Max(worldSize, 0.01f), 1.25f);
             foreach (var p in hl.parts)
             {
                 if (p.source == null) continue;
-                Vector3 scale = p.source.lossyScale;
-                float worldSize = p.size * (Mathf.Abs(scale.x) + Mathf.Abs(scale.y) + Mathf.Abs(scale.z)) / 3f;
                 for (int i = 0; i < p.copies.Length; i++)
                 {
                     var t = p.copies[i];
                     if (t == null) continue;
-                    float reach = LayerReach[Mathf.Min(i, LayerReach.Length - 1)] * (i >= 2 ? 1f + 1.5f * hl.bloom : 1f);
-                    float k = Mathf.Min(1f + reach / Mathf.Max(worldSize, 0.01f), 1.8f);
-                    // grow about the mesh's centre, not the part's pivot
-                    Vector3 c = Vector3.Scale(p.center, scale);
-                    t.SetPositionAndRotation(p.source.position + p.source.rotation * (c * (1f - k)), p.source.rotation);
-                    t.localScale = scale * k;
+                    if (i == 0)
+                    {
+                        t.SetPositionAndRotation(p.source.position, p.source.rotation);
+                        t.localScale = p.source.lossyScale;
+                    }
+                    else
+                    {
+                        t.SetPositionAndRotation(pivot + (p.source.position - pivot) * k, p.source.rotation);
+                        t.localScale = p.source.lossyScale * k;
+                    }
                 }
             }
         }
