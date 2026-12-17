@@ -25,7 +25,7 @@ Built for **RETUBED 0.2.14**, game build **v200596** ("Update 2 - Patch 2").
 
 ## Installing
 
-First, you need to build the dll:
+First, you need to build the dll (or download the [latest release](https://github.com/reezic/H3VR2-FlickPull/releases), in which case just skip to the installation):
 
 1. In RETUBED, turn mods on to install BepInEx.
 2. Open PowerShell in the mod's source folder and run:
