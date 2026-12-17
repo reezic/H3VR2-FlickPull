@@ -50,7 +50,10 @@ namespace FlickPull
             else if (Time.unscaledTime - h.readyAt < FlashTime) { c = FlashColor; m = flashMat; hm = hlFlash; w = 0.009f; }
             else { c = ReadyColor; m = fadeMats[FadeSteps - 1]; hm = hlFade[FadeSteps - 1]; }
 
-            ShowHighlight(h, hm);
+            // the item: the same colour; fainter while only aiming; the flash fading out over its time
+            float strength = state == FeedbackState.Aim ? 0.45f : 1f;
+            float flash = state == FeedbackState.Ready ? Mathf.Clamp01(1f - (Time.unscaledTime - h.readyAt) / (FlashTime * 2.5f)) : 0f;
+            ShowHighlight(h, c, strength, flash, hm);
             if (!FlickPullPlugin.ShowBeam.Value) { if (h.beam != null) h.beam.enabled = false; return; }
             if (h.beam == null) h.beam = MakeLine("FlickPull.Beam", 2, loop: false);
             h.beam.enabled = true;
@@ -93,9 +96,9 @@ namespace FlickPull
             for (int i = 0; i < FadeSteps; i++) fadeMats[i] = Tinted(baseMat, Color.Lerp(LockColor, ReadyColor, i / (float)(FadeSteps - 1)));
             // the highlight: the same colours, see-through
             hlAim = Tinted(baseMat, AimColor, 0.12f);
-            hlFlash = Tinted(baseMat, FlashColor, HighlightFlashAlpha);
+            hlFlash = Tinted(baseMat, FlashColor, 0.55f);
             hlFade = new Material[FadeSteps];
-            for (int i = 0; i < FadeSteps; i++) hlFade[i] = Tinted(baseMat, Color.Lerp(LockColor, ReadyColor, i / (float)(FadeSteps - 1)), HighlightAlpha);
+            for (int i = 0; i < FadeSteps; i++) hlFade[i] = Tinted(baseMat, Color.Lerp(LockColor, ReadyColor, i / (float)(FadeSteps - 1)), FallbackAlpha);
             return true;
         }
 
