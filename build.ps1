@@ -15,6 +15,6 @@ $env:DOTNET_ROOT = "$R\app\dotnet"; $env:DOTNET_MULTILEVEL_LOOKUP = '0'; $env:DO
 if ($LASTEXITCODE -ne 0) { throw "Build failed." }
 $version = (Get-Content manifest.json -Raw | ConvertFrom-Json).version_number
 if ((Get-Content Plugin.cs -Raw) -notmatch ('Version = "' + [regex]::Escape($version) + '"')) { throw "Version in Plugin.cs does not match manifest.json ($version)." }
-$zip = "Rezic-Flick_Pull-$version.zip"
+$zip = "Flick_Pull-$version.zip"
 Compress-Archive -Force -Path FlickPull.dll, manifest.json, README.md -DestinationPath $zip
 Write-Host "Built FlickPull.dll and $zip"

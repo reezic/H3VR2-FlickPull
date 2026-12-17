@@ -34,14 +34,14 @@ First, you need to build the dll (or download the [latest release](https://githu
    powershell -ExecutionPolicy Bypass -File build.ps1 "<your RETUBED folder>"
    ```
 
-This makes `FlickPull.dll` and a release zip (`Rezic-Flick_Pull-<version>.zip`).
+This makes `FlickPull.dll` and a release zip (`Flick_Pull-<version>.zip`).
 
 &nbsp;
 
 You can now install the mod:
 
 1. In RETUBED, open the **Mods** menu.
-2. Drop the `Rezic-Flick_Pull-<version>.zip` (or `FlickPull.dll`) on the Mods page, or press **Install...**.
+2. Drop the `Flick_Pull-<version>.zip` (or `FlickPull.dll`) on the Mods page, or press **Install...**.
 3. Make sure Flick Pull is checked and press **Play**.
 
 &nbsp;
