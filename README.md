@@ -1,6 +1,19 @@
 # Flick Pull
 
-This is an unofficial fan mod for the [RETUBED](https://github.com/TimBuckrue/RETUBED) port of the Quest version of H3VR2, adding HL: Alyx-style flick-pulling as an optional distance grab mechanic to the game.
+This is an unofficial fan mod for the [RETUBED](https://github.com/TimBuckrue/RETUBED) port of the Quest version of H3VR2.
+
+&nbsp;
+
+## What it does
+
+Flick Pull lets you point at items and pull them toward you, similar to the gravity gloves in *Half-Life: Alyx*.
+
+1. **Point** an empty hand at an item.
+2. **Hold grip** to lock on.
+3. **Flick your wrist** toward you. The item flies to your hand.
+4. If **Auto-Catch** is on, keep holding grip and you catch it. If it's off, squeeze grip again as it arrives.
+
+Flick straight back for a direct pull, or flick up to lob it in an arc.
 
 &nbsp;
 
@@ -30,19 +43,6 @@ You can now install the mod:
 1. In RETUBED, open the **Mods** menu.
 2. Drop `Rezic-Flick_Pull-1.0.0.zip` (or `FlickPull.dll`) on the Mods page, or press **Install...**.
 3. Make sure Flick Pull is checked and press **Play**.
-
-&nbsp;
-
-## What it does
-
-Flick Pull lets you point at items and pull them toward you, similar to the gravity gloves in *Half-Life: Alyx*.
-
-1. **Point** an empty hand at an item.
-2. **Hold grip** to lock on. The item and beam fade from orange to green.
-3. **Flick your wrist** toward you. The item flies to your hand.
-4. If **Auto-Catch** is on, keep holding grip and you catch it. If it's off, squeeze grip again as it arrives.
-
-Flick straight back for a direct pull, or flick up to lob it in an arc.
 
 &nbsp;
 
