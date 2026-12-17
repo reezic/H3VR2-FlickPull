@@ -1,8 +1,8 @@
 # Flick Pull
 
-By Rezic. Version 1.0.0.
+This is an unofficial fan mod for the [RETUBED](https://github.com/TimBuckrue/RETUBED) port of the Quest version of H3VR2, adding HL: Alyx-style flick-pulling as an optional distance grab mechanic to the game.
 
-An unofficial fan mod. Not affiliated with or endorsed by RUST LTD, RETUBED, or Valve.
+&nbsp;
 
 ## Compatibility
 
