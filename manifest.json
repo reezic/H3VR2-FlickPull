@@ -1,6 +1,6 @@
 {
   "name": "Flick_Pull",
-  "version_number": "1.0.0",
+  "version_number": "1.1.0",
   "website_url": "",
   "description": "Point at an item, squeeze grip, flick your wrist: the item flies to your hand.",
   "dependencies": []
