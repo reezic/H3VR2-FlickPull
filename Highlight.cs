@@ -1,14 +1,21 @@
 // The highlight on the item the hand points at, in the beam's colours: faint white while aiming, orange to green
 // while locking, a flash when ready, then green.
 //
-// With URP's own Unlit shader (in the game's build), each part of the item gets four copies of its mesh:
+// Each part of the item gets four copies of its mesh, drawn with one of two shaders, whichever the game's build has:
+//
+// URP's own Unlit shader, reconfigured from code:
 //   tint     the item itself, lightly lit up (additive)
 //   outline  a slightly larger copy showing only its back faces: a crisp line around the silhouette
 //   halo 1/2 larger, fainter back-face copies: a soft glow around the silhouette
 // All additive, so they glow rather than paint over the item. The halo breathes while aiming and when ready, and
 // blooms out on the ready flash. Colours update every frame, so the orange-to-green fade is smooth.
 //
-// Without that shader, it falls back to a see-through tint with the beam's material.
+// Or the game's own fresnel shader (Shader Graphs/Unlit_Fresnel): it glows at an object's edges and is clear in the
+// middle, so on the item it is a rim glow, and on the larger copies a halo around the silhouette. A copy of one of the
+// game's own materials with that shader is used, so it keeps the game's settings; its colour properties are set to
+// the beam's colour, and all its properties are written to the log once, for tuning.
+//
+// Without either, it falls back to a see-through tint with the beam's material.
 //
 // The copies are not attached to the item (so they are never stored, saved or measured with it): they live in their
 // own object and follow the item's parts every frame (LateUpdate). Built when the target changes, hidden when there
@@ -59,15 +66,20 @@ namespace FlickPull
         Material hlAim, hlFlash;                   // the fallback tint (made with the beam's material, Feedback.cs)
         Material[] hlFade;
 
-        static Shader unlit;
-        static bool unlitTried, fancy;
+        enum Look { Tint, Unlit, Fresnel }
+        static Look look = Look.Tint;
+        static bool lookTried;
+        static Shader unlit, fresnel;
+        static Material fresnelBase;              // one of the game's own materials with the fresnel shader
+        static readonly List<string> colorProps = new List<string>();
+        static bool fancy => look != Look.Tint;
 
         // c: the beam's colour now; strength: 0..1 (aiming is fainter); flash: 1 at the ready flash, fading to 0
         void ShowHighlight(Hand h, Color c, float strength, float flash, Material fallback)
         {
             var hl = HighlightOf(h);
             if (!FlickPullPlugin.Highlight.Value || h.target == null) { HideHighlight(h); return; }
-            if (!unlitTried) FindShader();
+            if (!lookTried) FindShader();
             if (hl.target != h.target) Build(hl, h);
 
             float breathe = 1f + 0.18f * Mathf.Sin(Time.unscaledTime * 4.5f);
@@ -83,8 +95,7 @@ namespace FlickPull
                 for (int i = 0; i < LayerCount; i++)
                 {
                     float glow = LayerGlow[i] * strength * (i >= 2 ? breathe : 1f) * (1f + 1.2f * flash);
-                    // additive (One, One): the colour is the light added, so brightness is set by scaling it
-                    hl.mats[i].SetColor("_BaseColor", new Color(c.r * glow, c.g * glow, c.b * glow, 1f));
+                    SetGlow(hl.mats[i], c, glow);
                 }
             }
             else if (fallback != null)
@@ -113,22 +124,58 @@ namespace FlickPull
 
         // ---------------------------------------------------------------------------------------------------------
 
+        // additive: the colour is the light added, so brightness is set by scaling it; alpha follows too, for a shader
+        // that blends by alpha instead
+        static void SetGlow(Material m, Color c, float glow)
+        {
+            var col = new Color(c.r * glow, c.g * glow, c.b * glow, Mathf.Clamp01(glow));
+            if (look == Look.Unlit) { m.SetColor("_BaseColor", col); return; }
+            foreach (var p in colorProps) m.SetColor(p, col);
+        }
+
         static void FindShader()
         {
-            unlitTried = true;
-            unlit = Shader.Find("Universal Render Pipeline/Unlit");
-            fancy = unlit != null && unlit.isSupported;
+            lookTried = true;
             string others = "";
             try
             {
+                unlit = Shader.Find("Universal Render Pipeline/Unlit");
+                if (unlit != null && unlit.isSupported) look = Look.Unlit;
+                var shaders = Resources.FindObjectsOfTypeAll<Shader>();
                 var words = new[] { "outline", "fresnel", "rim", "glow", "highlight", "hologram", "xray", "x-ray" };
-                var found = Resources.FindObjectsOfTypeAll<Shader>()
-                    .Select(s => s.name).Where(n => words.Any(w => n.IndexOf(w, StringComparison.OrdinalIgnoreCase) >= 0))
+                var found = shaders.Select(x => x.name).Where(n => words.Any(w => n.IndexOf(w, StringComparison.OrdinalIgnoreCase) >= 0))
                     .Distinct().Take(20).ToList();
                 if (found.Count > 0) others = " (the game's own effect shaders: " + string.Join(", ", found) + ")";
+                if (look == Look.Tint)
+                {
+                    fresnel = shaders.FirstOrDefault(x => x.name == "Shader Graphs/Unlit_Fresnel" && x.isSupported)
+                           ?? shaders.FirstOrDefault(x => x.name.IndexOf("fresnel", StringComparison.OrdinalIgnoreCase) >= 0 && x.isSupported);
+                    if (fresnel != null)
+                    {
+                        look = Look.Fresnel;
+                        fresnelBase = Resources.FindObjectsOfTypeAll<Material>().FirstOrDefault(m => m != null && m.shader == fresnel);
+                        var props = new List<string>();
+                        for (int i = 0; i < fresnel.GetPropertyCount(); i++)
+                        {
+                            string n = fresnel.GetPropertyName(i);
+                            var t = fresnel.GetPropertyType(i);
+                            props.Add(n + ":" + t);
+                            if (t == ShaderPropertyType.Color) colorProps.Add(n);
+                        }
+                        // the colour-ish ones first; if any are named like a colour, only those are set
+                        var named = colorProps.Where(n => new[] { "color", "colour", "tint", "fresnel", "rim", "emission", "glow" }
+                            .Any(w => n.IndexOf(w, StringComparison.OrdinalIgnoreCase) >= 0)).ToList();
+                        if (named.Count > 0) { colorProps.Clear(); colorProps.AddRange(named); }
+                        others += $" | {fresnel.name}" + (fresnelBase != null ? $" from the game's material {fresnelBase.name}" : " (no game material uses it; a new one)")
+                            + $", colour set on: {(colorProps.Count > 0 ? string.Join(", ", colorProps) : "NOTHING (no colour property)")}"
+                            + $", its properties: {string.Join(", ", props)}";
+                    }
+                }
             }
-            catch (Exception) { }
-            FlickPullPlugin.Log.LogInfo((fancy ? "highlight: glow and outline (URP Unlit)" : "highlight: URP Unlit not in this build, using a plain tint") + others);
+            catch (Exception e) { others += " | lookup failed: " + e.Message; }
+            FlickPullPlugin.Log.LogInfo((look == Look.Unlit ? "highlight: glow and outline (URP Unlit)"
+                : look == Look.Fresnel ? "highlight: rim glow and halo (the game's fresnel shader)"
+                : "highlight: no glow shader found, using a plain tint") + others);
         }
 
         Material[] MakeLayerMaterials()
@@ -136,6 +183,16 @@ namespace FlickPull
             var mats = new Material[LayerCount];
             for (int i = 0; i < LayerCount; i++)
             {
+                if (look == Look.Fresnel)
+                {
+                    // the game's own fresnel material, as the game set it up; only its colour changes
+                    var f = fresnelBase != null ? new Material(fresnelBase) : new Material(fresnel);
+                    f.name = "FlickPull.Highlight." + i;
+                    f.renderQueue = Mathf.Max(f.renderQueue, (int)RenderQueue.Transparent) + 10 + i;
+                    SetGlow(f, Color.black, 0f);
+                    mats[i] = f;
+                    continue;
+                }
                 var m = new Material(unlit) { name = "FlickPull.Highlight." + i };
                 // transparent, additive, no depth writes; the shells cull their front faces so only the part outside
                 // the item's silhouette shows
