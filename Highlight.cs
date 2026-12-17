@@ -94,8 +94,10 @@ namespace FlickPull
             {
                 for (int i = 0; i < LayerCount; i++)
                 {
-                    float glow = LayerGlow[i] * strength * (i >= 2 ? breathe : 1f) * (1f + 1.2f * flash);
-                    SetGlow(hl.mats[i], c, glow);
+                    // with the fresnel shader the item's own layer is its edge glow, not a faint tint: brighter
+                    float layerGlow = look == Look.Fresnel && i == 0 ? 0.8f : LayerGlow[i];
+                    float glow = layerGlow * strength * (i >= 2 ? breathe : 1f) * (1f + 1.2f * flash);
+                    SetGlow(hl.mats[i], c, glow, i);
                 }
             }
             else if (fallback != null)
@@ -124,13 +126,16 @@ namespace FlickPull
 
         // ---------------------------------------------------------------------------------------------------------
 
-        // additive: the colour is the light added, so brightness is set by scaling it; alpha follows too, for a shader
-        // that blends by alpha instead
-        static void SetGlow(Material m, Color c, float glow)
+        // additive: the colour is the light added, so brightness is set by scaling it.
+        // The fresnel shader fills the object with _BaseColor and lights its edges with _RimColor: on the item itself
+        // (layer 0) the fill adds nothing (black) and only the edges glow; the larger shells are filled (they only show
+        // outside the item's silhouette, as the outline and halo).
+        static void SetGlow(Material m, Color c, float glow, int layer)
         {
-            var col = new Color(c.r * glow, c.g * glow, c.b * glow, Mathf.Clamp01(glow));
+            var col = new Color(c.r * glow, c.g * glow, c.b * glow, 1f);
             if (look == Look.Unlit) { m.SetColor("_BaseColor", col); return; }
-            foreach (var p in colorProps) m.SetColor(p, col);
+            m.SetColor("_BaseColor", layer == 0 ? new Color(0f, 0f, 0f, 0f) : col);
+            m.SetColor("_RimColor", col);
         }
 
         static void FindShader()
@@ -178,6 +183,30 @@ namespace FlickPull
                 : "highlight: no glow shader found, using a plain tint") + others);
         }
 
+        // transparent, additive (it adds light, never darkens), no depth writes, depth-tested against the item; the
+        // shells cull their front faces so only the part outside the item's silhouette shows. Both shaders are URP
+        // ones with these material overrides.
+        static void Additive(Material m, CullMode cull)
+        {
+            m.SetFloat("_Surface", 1f);
+            m.SetFloat("_Blend", 2f);
+            m.SetFloat("_SrcBlend", (float)BlendMode.One);
+            m.SetFloat("_DstBlend", (float)BlendMode.One);
+            m.SetFloat("_SrcBlendAlpha", (float)BlendMode.One);
+            m.SetFloat("_DstBlendAlpha", (float)BlendMode.One);
+            m.SetFloat("_ZWrite", 0f);
+            m.SetFloat("_ZWriteControl", 2f);                 // forced off
+            m.SetFloat("_ZTest", (float)CompareFunction.LessEqual);
+            m.SetFloat("_AlphaClip", 0f);
+            m.SetFloat("_CastShadows", 0f);
+            m.SetFloat("_Cull", (float)cull);
+            m.DisableKeyword("_ALPHATEST_ON");
+            m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            m.SetOverrideTag("RenderType", "Transparent");
+            m.SetShaderPassEnabled("ShadowCaster", false);
+            m.renderQueue = (int)RenderQueue.Transparent + 10;
+        }
+
         Material[] MakeLayerMaterials()
         {
             var mats = new Material[LayerCount];
@@ -188,25 +217,13 @@ namespace FlickPull
                     // the game's own fresnel material, as the game set it up; only its colour changes
                     var f = fresnelBase != null ? new Material(fresnelBase) : new Material(fresnel);
                     f.name = "FlickPull.Highlight." + i;
-                    f.renderQueue = Mathf.Max(f.renderQueue, (int)RenderQueue.Transparent) + 10 + i;
-                    SetGlow(f, Color.black, 0f);
+                    Additive(f, LayerCull[i]);
+                    SetGlow(f, Color.black, 0f, i);
                     mats[i] = f;
                     continue;
                 }
                 var m = new Material(unlit) { name = "FlickPull.Highlight." + i };
-                // transparent, additive, no depth writes; the shells cull their front faces so only the part outside
-                // the item's silhouette shows
-                m.SetFloat("_Surface", 1f);
-                m.SetFloat("_Blend", 2f);
-                m.SetFloat("_SrcBlend", (float)BlendMode.One);
-                m.SetFloat("_DstBlend", (float)BlendMode.One);
-                m.SetFloat("_SrcBlendAlpha", (float)BlendMode.One);
-                m.SetFloat("_DstBlendAlpha", (float)BlendMode.One);
-                m.SetFloat("_ZWrite", 0f);
-                m.SetFloat("_Cull", (float)LayerCull[i]);
-                m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-                m.SetOverrideTag("RenderType", "Transparent");
-                m.renderQueue = (int)RenderQueue.Transparent + 10 + i;
+                Additive(m, LayerCull[i]);
                 m.SetColor("_BaseColor", Color.black);
                 mats[i] = m;
             }
