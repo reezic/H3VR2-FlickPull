@@ -17,12 +17,6 @@ Flick straight back for a direct pull, or flick up to lob it in an arc.
 
 &nbsp;
 
-## Compatibility
-
-Built for **RETUBED 0.2.14**, game build **v200596** ("Update 2 - Patch 2").
-
-&nbsp;
-
 ## Installing
 
 First, you need to build the dll (or download the [latest release](https://github.com/reezic/H3VR2-FlickPull/releases), in which case just skip to the installation):
