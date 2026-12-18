@@ -1,7 +1,8 @@
 {
   "name": "Flick_Pull",
-  "version_number": "1.1.0",
-  "website_url": "",
+  "version_number": "1.2.0",
+  "website_url": "https://github.com/reezic/H3VR2-FlickPull",
   "description": "Point at an item, squeeze grip, flick your wrist: the item flies to your hand.",
-  "dependencies": []
+  "dependencies": [],
+  "github": "reezic/H3VR2-FlickPull"
 }
