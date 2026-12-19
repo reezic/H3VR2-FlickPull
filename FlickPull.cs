@@ -44,6 +44,8 @@ namespace FlickPull
             public Storable stored;               // in a storage: taken out on the flick
             public GridStorage grid;              // that storage
             public Vector3 slot;                  // where it is stored
+            public Storable takenFrom;            // Debug Log: the item taken out for this pull, watched for the trace
+            public bool tracedBack;               // Debug Log: "went back into storage" said once
             public bool snap;                     // the game allows it but it cannot fly (frozen): it goes straight to the hand
             public float lockedAt;
             public bool ready;
@@ -72,6 +74,7 @@ namespace FlickPull
             {
                 phase = Phase.Idle;
                 target = null; body = null; colliders = null; stored = null; grid = null; snap = false;
+                takenFrom = null; tracedBack = false;
                 ready = false; caught = false; reportedMiss = false; earlyFlickAt = -1f;
                 cand = null; nextSearch = 0f;
             }
@@ -266,10 +269,11 @@ namespace FlickPull
                 }
                 case Phase.TakingOut:
                 {
-                    if (h.target == null || h.target.IsBeingHeld) { h.Release(); return; }
-                    if (FinishTakeOut(h)) Launch(h);
+                    if (h.target == null || h.target.IsBeingHeld) { Trace(h, "is held now"); h.Release(); return; }
+                    if (FinishTakeOut(h)) { Trace(h, "can fly: launching"); Launch(h); }
                     else if (Time.unscaledTime - h.takeOutAt > TakeOutWait)
                     {
+                        Trace(h, $"still cannot fly after {TakeOutWait} s");
                         // it left storage but cannot fly (no physics body yet, or frozen): the game's own way
                         if (h.target.isActiveAndEnabled) Snap(h);
                         else
@@ -282,9 +286,15 @@ namespace FlickPull
                 }
                 case Phase.Pulling:
                 {
+                    if (h.takenFrom != null && !h.tracedBack && h.takenFrom.inStorage != null)
+                    {
+                        h.tracedBack = true;
+                        Trace(h, "went back into storage during the pull");
+                    }
                     if (h.body == null || h.target == null || h.target.IsBeingHeld
                         || Time.time - h.launchedAt > h.flightTime + 0.4f)
                     {
+                        if (h.takenFrom != null) Trace(h, "pull over");
                         h.Release();
                         return;
                     }

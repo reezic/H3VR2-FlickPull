@@ -3,6 +3,7 @@
 // the item's drag cancelled while it flies), the catch, and the game's own way for items that cannot fly.
 
 using System;
+using System.Linq;
 using Footlong;
 using UnityEngine;
 
@@ -196,6 +197,7 @@ namespace FlickPull
                 Haptic(h.side, 0.6f, 0.06f);
                 h.hand.ForceGrab(h.target, NearestGrabPoint(h), InteractionHand.GrabInput.Grip);
                 FlickPullPlugin.Log.LogInfo($"{h.side} hand took {h.target.name} straight to the hand (it cannot fly)");
+                Trace(h, $"after ForceGrab: held {h.target.IsBeingHeld}, hand holding {(h.hand.HoldingInteractable != null ? h.hand.HoldingInteractable.name : "nothing")}");
             }
             catch (Exception e)
             {
@@ -219,9 +221,16 @@ namespace FlickPull
             h.takeOutAt = Time.unscaledTime;
             try
             {
+                h.takenFrom = st;
+                if (FlickPullPlugin.DebugLog.Value && h.grid != null)
+                    FlickPullPlugin.Log.LogInfo($"[storage] {h.side}: taking {h.target.name} out of {PathOf(h.grid.transform)} " +
+                        $"[{string.Join(", ", h.grid.GetComponents<Component>().Select(c => c.GetType().Name))}]" +
+                        $"{(h.grid.transform.parent != null ? " under [" + string.Join(", ", h.grid.transform.parent.GetComponents<Component>().Select(c => c.GetType().Name)) + "]" : "")}");
+                Trace(h, "before");
                 if (GameApi.CanTryDistantGrab && h.grid != null)
                 {
                     Component given = GameApi.TryDistantGrab(h.grid, h.slot);
+                    Trace(h, $"TryDistantGrab gave {(given != null ? given.name + " (" + given.GetType().Name + ")" : "nothing")}");
                     if (given == null)
                     {
                         FlickPullPlugin.Log.LogInfo($"the game gave nothing from {h.grid.name} there; grab it by hand");
@@ -238,7 +247,8 @@ namespace FlickPull
                     }
                     st = given.GetComponentInParent<Storable>() ?? st;
                 }
-                if (st != null && st.inStorage != null) st.inStorage.Remove(st);
+                if (st != null && st.inStorage != null) { st.inStorage.Remove(st); Trace(h, "after Remove"); }
+                h.takenFrom = st;
             }
             catch (Exception e)
             {
@@ -248,6 +258,30 @@ namespace FlickPull
                 return;
             }
             if (FinishTakeOut(h)) Launch(h);
+        }
+
+        // Debug Log only: one line about the item taken out of storage, to see what a storage does with it
+        static void Trace(Hand h, string what)
+        {
+            if (!FlickPullPlugin.DebugLog.Value || h.target == null) return;
+            try
+            {
+                Storable st = h.takenFrom;
+                Rigidbody rb = h.target.GetComponentInParent<Rigidbody>();
+                string where = st == null ? "?" : st.inStorage == null ? "out" : PathOf((st.inStorage as Component)?.transform);
+                FlickPullPlugin.Log.LogInfo($"[storage] {h.side} {h.target.name}: {what} | in storage: {where}, " +
+                    $"body {(rb == null ? "none" : rb.isKinematic ? "frozen" : "free")}, active {h.target.isActiveAndEnabled}, " +
+                    $"held {h.target.IsBeingHeld}, parent {PathOf(h.target.transform.parent)}, at {h.target.transform.position:F2}");
+            }
+            catch (Exception e) { FlickPullPlugin.Log.LogInfo($"[storage] trace failed: {e.Message}"); }
+        }
+
+        static string PathOf(Transform t)
+        {
+            if (t == null) return "none";
+            string s = t.name;
+            for (int i = 0; i < 3 && t.parent != null; i++) { t = t.parent; s = t.name + "/" + s; }
+            return s;
         }
 
         bool FinishTakeOut(Hand h)
