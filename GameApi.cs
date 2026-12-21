@@ -245,8 +245,17 @@ namespace FlickPull
                 var t = typeof(InteractionHand);
                 hoverMember = (MemberInfo)t.GetField("HoverMask", Any) ?? t.GetProperty("HoverMask", Any);
                 if (hoverMember is PropertyInfo p && p.GetSetMethod(true) == null)
-                    hoverMember = t.GetField("<HoverMask>k__BackingField", Any);
-                if (hoverMember == null) FlickPullPlugin.Log.LogInfo("InteractionHand.HoverMask cannot be set: the hand may still grab what it passes during a pull");
+                    hoverMember = null;
+                // a getter-only HoverMask reads a field: the usual names for one
+                if (hoverMember == null)
+                    foreach (string n in new[] { "<HoverMask>k__BackingField", "hoverMask", "_hoverMask", "m_HoverMask", "hoverLayerMask", "hoverLayers" })
+                    {
+                        var fi = t.GetField(n, Any);
+                        if (fi != null && fi.FieldType == typeof(LayerMask)) { hoverMember = fi; break; }
+                    }
+                if (hoverMember == null)
+                    FlickPullPlugin.Log.LogInfo("InteractionHand.HoverMask cannot be set: the hand may still grab what it passes during a pull. " +
+                        "InteractionHand: " + Members(t, new[] { "hover", "grab", "mask", "near", "detect", "overlap", "candidate", "grip" }));
             }
             if (hoverMember == null) return false;
             try

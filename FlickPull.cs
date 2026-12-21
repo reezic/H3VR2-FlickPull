@@ -47,9 +47,6 @@ namespace FlickPull
             public Collider[] storageColliders;   // the storage it came out of, kept from catching it again in flight
             public Collider[] ignoring;           // the item's colliders that ignore storageColliders right now
             public bool hoverHeld;                // the game hand's hover mask is set to nothing (HoldHover)
-            public Rigidbody missedBody;          // a pulled item not caught: followed until it is out of reach or lands
-            public Interactable missedItem;
-            public float missedAt;
             public Storable takenFrom;            // Debug Log: the item taken out for this pull, watched for the trace
             public bool retaken;                  // it went back into storage once and was taken to the hand
             public bool snap;                     // the game allows it but it cannot fly (frozen): it goes straight to the hand
@@ -93,10 +90,6 @@ namespace FlickPull
 
             public void Release()
             {
-                if (phase == Phase.Pulling && body != null && target != null)
-                {
-                    missedBody = body; missedItem = target; missedAt = Time.unscaledTime;
-                }
                 IgnoreStorage(false);
                 storageColliders = null;
                 phase = Phase.Idle;
@@ -189,26 +182,9 @@ namespace FlickPull
         void HoldHover(Hand h)
         {
             if (h.hand == null) return;
-            bool keep = h.phase != Phase.Idle || StillFlying(h);
+            bool keep = h.phase != Phase.Idle || (h.hoverHeld && !h.hand.IsHoldingSomething && GripHeld(h));
             if (keep == h.hoverHeld) return;
             h.hoverHeld = GameApi.HoldHover(h.hand, keep) && keep;
-        }
-
-        // After a pull that was not caught, grabbing stays off only while the item is still coming: it comes back
-        // when the item lands or stops (slower than LandedSpeed), is out of reach (MissReach from the hand), is held,
-        // grip is let go, or after MissWatch seconds at most.
-        const float MissReach = 1f, LandedSpeed = 0.4f, MissWatch = 2f;
-
-        bool StillFlying(Hand h)
-        {
-            if (h.missedBody == null) return false;
-            float t = Time.unscaledTime - h.missedAt;
-            bool flying = h.missedItem != null && !h.missedItem.IsBeingHeld && !h.hand.IsHoldingSomething && GripHeld(h)
-                && t < MissWatch
-                && Vector3.Distance(h.missedBody.worldCenterOfMass, h.hand.transform.position) < MissReach
-                && (t < 0.15f || h.missedBody.linearVelocity.magnitude > LandedSpeed);
-            if (!flying) { h.missedBody = null; h.missedItem = null; }
-            return flying;
         }
 
         static bool GripHeld(Hand h)
