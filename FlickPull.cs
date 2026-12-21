@@ -45,7 +45,7 @@ namespace FlickPull
             public GridStorage grid;              // that storage
             public Vector3 slot;                  // where it is stored
             public Storable takenFrom;            // Debug Log: the item taken out for this pull, watched for the trace
-            public bool tracedBack;               // Debug Log: "went back into storage" said once
+            public bool retaken;                  // it went back into storage once and was taken to the hand
             public bool snap;                     // the game allows it but it cannot fly (frozen): it goes straight to the hand
             public float lockedAt;
             public bool ready;
@@ -74,7 +74,7 @@ namespace FlickPull
             {
                 phase = Phase.Idle;
                 target = null; body = null; colliders = null; stored = null; grid = null; snap = false;
-                takenFrom = null; tracedBack = false;
+                takenFrom = null; retaken = false;
                 ready = false; caught = false; reportedMiss = false; earlyFlickAt = -1f;
                 cand = null; nextSearch = 0f;
             }
@@ -286,10 +286,11 @@ namespace FlickPull
                 }
                 case Phase.Pulling:
                 {
-                    if (h.takenFrom != null && !h.tracedBack && h.takenFrom.inStorage != null)
+                    if (h.takenFrom != null && h.takenFrom.inStorage != null)
                     {
-                        h.tracedBack = true;
                         Trace(h, "went back into storage during the pull");
+                        Retake(h);
+                        return;
                     }
                     if (h.body == null || h.target == null || h.target.IsBeingHeld
                         || Time.time - h.launchedAt > h.flightTime + 0.4f)

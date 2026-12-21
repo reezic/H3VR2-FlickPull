@@ -260,6 +260,45 @@ namespace FlickPull
             if (FinishTakeOut(h)) Launch(h);
         }
 
+        // The InVentO machine takes some loose items back in (in a test: meat, mustard and ornaments, while
+        // attachments flew out fine), and catches them again mid-flight. Such an item is taken out once more, the
+        // game's way, and put straight in the hand, as the game's own distance grab would hold it.
+        void Retake(Hand h)
+        {
+            Storable st = h.takenFrom;
+            Component storage = st.inStorage as Component;
+            string where = storage != null ? storage.name : "storage";
+            GameApi.LogStorageMembers(storage);
+            if (h.retaken)
+            {
+                FlickPullPlugin.Log.LogInfo($"{h.target.name} went back into {where} again; grab it by hand");
+                h.Release();
+                return;
+            }
+            h.retaken = true;
+            try
+            {
+                Interactable item = h.target;
+                Component given = GameApi.CanTryDistantGrab && storage != null
+                    ? GameApi.TryDistantGrab(storage, item.transform.position) : null;
+                if (given == null && st.inStorage != null) st.inStorage.Remove(st);
+                if (given != null)
+                {
+                    var it = given.GetComponentInParent<Interactable>();
+                    if (it != null) item = MainInteractable(it, it.GetComponentInParent<Rigidbody>()) ?? it;
+                }
+                Trace(h, $"taken out again ({(given != null ? "TryDistantGrab" : "Remove")}), into the hand");
+                h.hand.ForceGrab(item, NearestGrabPoint(h), InteractionHand.GrabInput.Grip);
+                FlickPullPlugin.Log.LogInfo($"{h.side} hand: {item.name} went back into {where}; took it straight to the hand");
+            }
+            catch (Exception e)
+            {
+                var inner = e is System.Reflection.TargetInvocationException t && t.InnerException != null ? t.InnerException : e;
+                FlickPullPlugin.Log.LogWarning($"could not take {h.target.name} out of {where} again: {inner.GetType().Name}: {inner.Message}");
+            }
+            h.Release();
+        }
+
         // Debug Log only: one line about the item taken out of storage, to see what a storage does with it
         static void Trace(Hand h, string what)
         {
