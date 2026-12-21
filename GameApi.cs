@@ -230,7 +230,7 @@ namespace FlickPull
         static Type stackType;
         static MethodInfo createStack, addChild;
         static bool stackLooked;
-        public static string JoinStack(Interactable held, Component add, InteractionHand hand)
+        public static string JoinStack(Interactable held, IList<Component> adds, InteractionHand hand)
         {
             if (!stackLooked)
             {
@@ -250,17 +250,17 @@ namespace FlickPull
             if (instance != null)
             {
                 if (addChild == null) return "the hand holds a stack, no AddChild";
-                addChild.Invoke(instance, new object[] { add, true });
-                return "AddChild to the held stack";
+                foreach (Component add in adds) addChild.Invoke(instance, new object[] { add, true });
+                return $"AddChild to the held stack x{adds.Count}";
             }
             Component one = held.throwable;
             if (one == null) return "the hand holds something that is not a stack item";
             if (createStack == null) return "no MultiGrabInstance.Create";
             var list = (System.Collections.IList)Activator.CreateInstance(createStack.GetParameters()[1].ParameterType);
             list.Add(one);
-            list.Add(add);
+            foreach (Component add in adds) if (!list.Contains(add)) list.Add(add);
             createStack.Invoke(null, new object[] { Get(one, "multiGrabProfile"), list, hand, false });
-            return "MultiGrabInstance.Create with the hand, 2 items";
+            return $"MultiGrabInstance.Create with the hand, {list.Count} items";
         }
 
         // a game method or property by name, no arguments: null if it is missing or throws (cached per type)

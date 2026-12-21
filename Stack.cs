@@ -1,8 +1,8 @@
 // Flick Pull: stacks (to-do 7). When the item pulled is one the game grabs as a stack (loose rounds and the like),
 // the rest of the stack, the game's own pick (Throwable.FindMultiGrabCandidates), flies too: each item on its own,
-// a moment after the one before, on its own throw. The hand catches the first; each one after that joins the stack
-// in the hand as it comes close: the game's MultiGrabInstance.AddChild when the hand holds a stack, or
-// MultiGrabInstance.Create with the hand when it holds one item. Items that are not caught fly on and land, each on its own.
+// a moment after the one before, on its own throw. The hand catches the first; the others wait at the hand as they
+// come close, and join the stack in the hand together once the last is in: the game's MultiGrabInstance.AddChild
+// when the hand holds a stack, or MultiGrabInstance.Create with the hand when it holds one item. Items that are not caught fly on and land, each on its own.
 
 using System;
 using System.Collections.Generic;
@@ -28,7 +28,8 @@ namespace FlickPull
             public FlightContact contact;
             public float launchAt, launchedAt, flightTime;
             public Vector3 gravity, spread;
-            public bool launched, blocked, done;
+            public bool launched, blocked, done, arrived;
+            public float arrivedAt;
         }
 
         readonly List<Follower> followers = new List<Follower>();
@@ -95,6 +96,14 @@ namespace FlickPull
                     }
                     continue;
                 }
+                if (f.arrived)
+                {
+                    // waiting at the hand for the rest: kept there, so they all join the stack in one go
+                    Vector3 at = f.owner.hand.transform.position;
+                    f.body.linearVelocity = Vector3.ClampMagnitude((at - f.body.worldCenterOfMass) / 0.06f, 10f);
+                    f.body.angularVelocity *= 0.5f;
+                    continue;
+                }
                 if (f.blocked) continue;
                 if (f.contact != null && f.contact.hit != null) { f.blocked = true; continue; }
                 float remaining = f.flightTime - (Time.time - f.launchedAt);
@@ -105,22 +114,31 @@ namespace FlickPull
             }
         }
 
-        // frames: catch the ones that reach the hand
+        // frames: the ones that reach the hand wait there; once none of a hand's stack is still on its way, they all
+        // join the stack in the hand at once (each join moves the hand to the stack's new grip, so one join, not one
+        // per round)
         void StepStack()
         {
-            for (int i = followers.Count - 1; i >= 0; i--)
+            foreach (Follower f in followers)
             {
-                Follower f = followers[i];
-                if (!f.done && f.launched && (f.item == null || f.body == null || f.item.IsBeingHeld
-                    || Time.time - f.launchedAt > f.flightTime + 0.6f))
-                    f.done = true;
-                if (!f.done && f.launched && Near(f) && !f.blocked) TryJoin(f);
-                if (f.done)
+                if (f.done || !f.launched) continue;
+                if (f.item == null || f.body == null || f.item.IsBeingHeld) { f.done = true; continue; }
+                if (f.arrived)
                 {
-                    if (f.contact != null) f.contact.End();
+                    if (Time.time - f.arrivedAt > 1.2f) f.done = true;     // the hand never got the first one
+                    continue;
+                }
+                if (Time.time - f.launchedAt > f.flightTime + 0.6f) { f.done = true; continue; }
+                if (!f.blocked && Near(f)) Arrive(f);
+            }
+            JoinWaiting(left);
+            JoinWaiting(right);
+            for (int i = followers.Count - 1; i >= 0; i--)
+                if (followers[i].done)
+                {
+                    if (followers[i].contact != null) followers[i].contact.End();
                     followers.RemoveAt(i);
                 }
-            }
         }
 
         bool Near(Follower f)
@@ -133,34 +151,50 @@ namespace FlickPull
             return best < JoinDistance;
         }
 
-        void TryJoin(Follower f)
+        void Arrive(Follower f)
         {
             InteractionHand hand = f.owner.hand;
+            // the main item was missed and the hand is empty: this one is caught like it, if grip is still held
+            if (!hand.IsHoldingSomething && f.owner.phase == Phase.Idle)
+            {
+                if (GripHeld(f.owner) && FlickPullPlugin.AutoCatch.Value)
+                {
+                    try { hand.ForceGrab(f.item, NearestGrabPoint(f.item, hand), InteractionHand.GrabInput.Grip); }
+                    catch (Exception e) { FlickPullPlugin.Log.LogInfo($"stack: could not catch {f.item.name} ({e.Message})"); }
+                }
+                f.done = true;
+                return;
+            }
+            f.arrived = true;
+            f.arrivedAt = Time.time;
+        }
+
+        void JoinWaiting(Hand h)
+        {
+            var waiting = new List<Follower>();
+            foreach (Follower f in followers)
+            {
+                if (f.owner != h || f.done) continue;
+                if (!f.arrived && (!f.launched || !f.blocked)) return;    // still on its way: wait for it
+                if (f.arrived) waiting.Add(f);
+            }
+            if (waiting.Count == 0 || h.hand == null || !h.hand.IsHoldingSomething || h.phase != Phase.Idle) return;
+            Interactable held = h.hand.HoldingInteractable;
+            if (held == null) return;
+            var adds = new List<Component>();
+            foreach (Follower f in waiting) { adds.Add(f.throwable); f.done = true; }
             try
             {
-                if (!hand.IsHoldingSomething)
-                {
-                    // the first one in: caught like the main item, if the hand still squeezes for it
-                    if (f.owner.phase == Phase.Idle && GripHeld(f.owner) && FlickPullPlugin.AutoCatch.Value)
-                    {
-                        hand.ForceGrab(f.item, NearestGrabPoint(f.item, hand), InteractionHand.GrabInput.Grip);
-                        f.done = true;
-                    }
-                    return;
-                }
-                Interactable held = hand.HoldingInteractable;
-                if (held == null) return;
-                string how = GameApi.JoinStack(held, f.throwable, hand);
-                bool joined = GameApi.Call(f.throwable, "IsMultiGrabChild") is bool j && j;
-                if (!joined || FlickPullPlugin.DebugLog.Value)
-                    FlickPullPlugin.Log.LogInfo($"stack: {f.item.name} reached the hand; {how}: joined {joined}");
-                f.done = true;
+                string how = GameApi.JoinStack(held, adds, h.hand);
+                int joined = 0;
+                foreach (Component t in adds) if (GameApi.Call(t, "IsMultiGrabChild") is bool j && j) joined++;
+                if (joined < adds.Count || FlickPullPlugin.DebugLog.Value)
+                    FlickPullPlugin.Log.LogInfo($"stack: {adds.Count} reached the {h.side.ToString().ToLower()} hand; {how}: {joined} joined");
             }
             catch (Exception e)
             {
                 var inner = e is System.Reflection.TargetInvocationException t && t.InnerException != null ? t.InnerException : e;
-                FlickPullPlugin.Log.LogInfo($"stack: {f.item.name} could not join the stack in the hand ({inner.GetType().Name}: {inner.Message})");
-                f.done = true;
+                FlickPullPlugin.Log.LogInfo($"stack: could not add {adds.Count} to the stack in the hand ({inner.GetType().Name}: {inner.Message})");
             }
         }
 
