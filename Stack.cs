@@ -76,7 +76,7 @@ namespace FlickPull
             f.launchedAt = Time.time;
             f.contact = b.gameObject.GetComponent<FlightContact>();
             if (f.contact == null) f.contact = b.gameObject.AddComponent<FlightContact>();
-            f.contact.Begin(f.owner.hand, f.item.name);
+            f.contact.Begin(f.owner.hand, f.item.name, passThrough: true);
         }
 
         // physics steps: launch each one when its moment comes, then the same light correction as the main item

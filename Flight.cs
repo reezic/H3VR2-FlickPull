@@ -376,10 +376,11 @@ namespace FlickPull
         }
     }
 
-    // Put on a pulled item for its flight: notes the first real hit (not the player or its hands, not a light touch,
-    // not in the first moment while it leaves what it lay on). Flick Pull stops steering then. While it flies, the
-    // item also passes through the player and the hands (so a round does not bounce off the palm before it is
-    // caught); that is undone when the pull ends.
+    // Put on a pulled item for its flight: notes the first real hit (not the player's body, not a light touch, not in
+    // the first moment while it leaves what it lay on). Flick Pull stops steering then. The item you pull still
+    // bounces off your palm (tricks); the rest of a stack (passThrough) passes through the player and the hands
+    // instead, so a round does not bounce away before it joins the stack, and the palm is no hit for it. Undone
+    // when the pull ends.
     public sealed class FlightContact : MonoBehaviour
     {
         public string hit;
@@ -387,8 +388,11 @@ namespace FlickPull
         Transform player;
         Collider[] mine, theirs;
 
-        public void Begin(InteractionHand hand, string item)
+        bool passThrough;
+
+        public void Begin(InteractionHand hand, string item, bool passThrough = false)
         {
+            this.passThrough = passThrough;
             hit = null;
             since = Time.time;
             enabled = true;
@@ -396,9 +400,12 @@ namespace FlickPull
             try { p = Singleton<Player>.I; } catch (Exception) { }
             player = p != null ? p.transform : hand != null ? hand.transform.root : null;
             Ignore(false);
-            mine = GetComponentsInChildren<Collider>();
-            theirs = PlayerColliders(p);
-            Ignore(true);
+            if (passThrough)
+            {
+                mine = GetComponentsInChildren<Collider>();
+                theirs = PlayerColliders(p);
+                Ignore(true);
+            }
         }
 
         public void End() { Ignore(false); hit = null; enabled = false; }
@@ -440,7 +447,7 @@ namespace FlickPull
             if (!enabled || hit != null || c == null || c.collider == null) return;
             if (Time.time - since < HitGraceTime) return;
             if (player != null && c.collider.transform.IsChildOf(player)) return;
-            if (c.collider.GetComponentInParent<InteractionHand>() != null) return;
+            if (passThrough && c.collider.GetComponentInParent<InteractionHand>() != null) return;
             Rigidbody body = GetComponent<Rigidbody>();
             float taken = body != null && body.mass > 0f ? c.impulse.magnitude / body.mass : c.relativeVelocity.magnitude;
             if (taken < HitSpeedMin) return;
