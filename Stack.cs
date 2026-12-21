@@ -17,6 +17,7 @@ namespace FlickPull
         const float StackSpread = 0.25f;        // m/s of sideways scatter per item, so they do not fly as one
         const float JoinDistance = 0.2f;        // from the hand to an item: it joins the stack in the hand
         const int MaxStack = 30;
+        const float StackWaitMax = 0.8f;       // s the first item waits at the hand for the rest of its stack
 
         sealed class Follower
         {
@@ -167,6 +168,14 @@ namespace FlickPull
             }
             f.arrived = true;
             f.arrivedAt = Time.time;
+        }
+
+        // some of this hand's stack is still on its way (not yet launched, or flying and not stopped by a hit)
+        bool StackPending(Hand h)
+        {
+            foreach (Follower f in followers)
+                if (f.owner == h && !f.done && !f.arrived && (!f.launched || !f.blocked)) return true;
+            return false;
         }
 
         void JoinWaiting(Hand h)

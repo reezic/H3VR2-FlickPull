@@ -68,6 +68,7 @@ namespace FlickPull
             public float launchedAt, flightTime, takeOutAt;
             public Vector3 gravity;
             public bool blocked;                  // the item hit something: no more steering
+            public float parkedSince = -1f;       // a stack's first item, held at the hand until the rest is in
             public FlightContact contact;         // notes that hit; switched off when the pull ends
             public bool caught, reportedMiss;
             public float lastCatchDist, catchCheckAt;
@@ -93,7 +94,7 @@ namespace FlickPull
             public void Release()
             {
                 if (contact != null) contact.End();
-                contact = null; blocked = false;
+                contact = null; blocked = false; parkedSince = -1f;
                 IgnoreStorage(false);
                 storageColliders = null;
                 phase = Phase.Idle;
@@ -217,7 +218,9 @@ namespace FlickPull
                 if (h.phase == Phase.Pulling && h.target != null)
                 {
                     var held = h.hand.HoldingInteractable;
+                    bool inStack = h.target.throwable != null && GameApi.Call(h.target.throwable, "IsMultiGrabChild") is bool st && st;
                     FlickPullPlugin.Log.LogInfo(held == h.target ? $"{h.side} hand caught {h.target.name}"
+                        : inStack ? $"{h.side} hand caught {h.target.name} in a stack ({(held != null ? held.name : "?")})"
                         : $"{h.side} hand grabbed {(held != null ? held.name : "something")} instead of {h.target.name} (hover held: {h.hoverHeld})");
                 }
                 else if (h.phase != Phase.Idle && h.target != null)
@@ -345,7 +348,7 @@ namespace FlickPull
                         return;
                     }
                     if (h.body == null || h.target == null || h.target.IsBeingHeld
-                        || Time.time - h.launchedAt > h.flightTime + 0.4f)
+                        || (h.parkedSince < 0f && Time.time - h.launchedAt > h.flightTime + 0.4f))
                     {
                         if (h.takenFrom != null) Trace(h, "pull over");
                         h.Release();
@@ -355,8 +358,18 @@ namespace FlickPull
                     // catch when close, or at its closest pass if it is about to fly by (small items are fast)
                     bool passing = d < PassCatchDistance && d > h.lastCatchDist + 0.002f;
                     h.lastCatchDist = Mathf.Min(h.lastCatchDist, d);
-                    if (grip && FlickPullPlugin.AutoCatch.Value && !h.caught && (d < CatchDistance || passing))
-                        Catch(h);
+                    // a stack: the first item waits at the hand until the rest is in, then one catch takes them all,
+                    // the game's own way (a grab takes the stack's items near the hand), so the hand moves once
+                    if (h.parkedSince >= 0f)
+                    {
+                        if (!grip) { h.Release(); return; }
+                        if (!StackPending(h) || Time.time - h.parkedSince > StackWaitMax) Catch(h);
+                    }
+                    else if (grip && FlickPullPlugin.AutoCatch.Value && !h.caught && (d < CatchDistance || passing))
+                    {
+                        if (StackPending(h)) h.parkedSince = Time.time;
+                        else Catch(h);
+                    }
                     // Auto-Catch off: squeezing again near the item catches it (the game's hand does not see it then)
                     else if (gripDown && !FlickPullPlugin.AutoCatch.Value && !h.caught && d < PassCatchDistance)
                         Catch(h);
