@@ -3,6 +3,7 @@
 // the item's drag cancelled while it flies), the catch, and the game's own way for items that cannot fly.
 
 using System;
+using System.Linq;
 using Footlong;
 using UnityEngine;
 
@@ -196,6 +197,7 @@ namespace FlickPull
                 Haptic(h.side, 0.6f, 0.06f);
                 h.hand.ForceGrab(h.target, NearestGrabPoint(h), InteractionHand.GrabInput.Grip);
                 FlickPullPlugin.Log.LogInfo($"{h.side} hand took {h.target.name} straight to the hand (it cannot fly)");
+                Trace(h, $"after ForceGrab: held {h.target.IsBeingHeld}, hand holding {(h.hand.HoldingInteractable != null ? h.hand.HoldingInteractable.name : "nothing")}");
             }
             catch (Exception e)
             {
@@ -219,9 +221,16 @@ namespace FlickPull
             h.takeOutAt = Time.unscaledTime;
             try
             {
+                h.takenFrom = st;
+                if (FlickPullPlugin.DebugLog.Value && h.grid != null)
+                    FlickPullPlugin.Log.LogInfo($"[storage] {h.side}: taking {h.target.name} out of {PathOf(h.grid.transform)} " +
+                        $"[{string.Join(", ", h.grid.GetComponents<Component>().Select(c => c.GetType().Name))}]" +
+                        $"{(h.grid.transform.parent != null ? " under [" + string.Join(", ", h.grid.transform.parent.GetComponents<Component>().Select(c => c.GetType().Name)) + "]" : "")}");
+                Trace(h, "before");
                 if (GameApi.CanTryDistantGrab && h.grid != null)
                 {
                     Component given = GameApi.TryDistantGrab(h.grid, h.slot);
+                    Trace(h, $"TryDistantGrab gave {(given != null ? given.name + " (" + given.GetType().Name + ")" : "nothing")}");
                     if (given == null)
                     {
                         FlickPullPlugin.Log.LogInfo($"the game gave nothing from {h.grid.name} there; grab it by hand");
@@ -238,7 +247,9 @@ namespace FlickPull
                     }
                     st = given.GetComponentInParent<Storable>() ?? st;
                 }
-                if (st != null && st.inStorage != null) st.inStorage.Remove(st);
+                if (st != null && st.inStorage != null) { st.inStorage.Remove(st); Trace(h, "after Remove"); }
+                h.takenFrom = st;
+                if (h.grid != null) h.storageColliders = OwnerColliders(h.grid);
             }
             catch (Exception e)
             {
@@ -248,6 +259,95 @@ namespace FlickPull
                 return;
             }
             if (FinishTakeOut(h)) Launch(h);
+        }
+
+        // The InVentO machine takes some loose items back in (in a test: meat, mustard and ornaments, while
+        // attachments flew out fine), and catches them again mid-flight. Such an item is taken out once more, the
+        // game's way, and put straight in the hand, as the game's own distance grab would hold it.
+        void Retake(Hand h)
+        {
+            Storable st = h.takenFrom;
+            Component storage = st.inStorage as Component;
+            string where = storage != null ? storage.name : "storage";
+            GameApi.LogStorageMembers(storage);
+            if (h.retaken)
+            {
+                FlickPullPlugin.Log.LogInfo($"{h.target.name} went back into {where} again; grab it by hand");
+                h.Release();
+                return;
+            }
+            h.retaken = true;
+            try
+            {
+                Interactable item = h.target;
+                if (st.inStorage != null) st.inStorage.Remove(st);
+                Trace(h, "taken out again (Remove), into the hand");
+                if (!item.isActiveAndEnabled)
+                {
+                    FlickPullPlugin.Log.LogInfo($"{item.name} is out of {where} but not active; grab it by hand");
+                    h.Release();
+                    return;
+                }
+                h.hand.ForceGrab(item, NearestGrabPoint(h), InteractionHand.GrabInput.Grip);
+                FlickPullPlugin.Log.LogInfo($"{h.side} hand: {item.name} went back into {where}; took it straight to the hand");
+            }
+            catch (Exception e)
+            {
+                var inner = e is System.Reflection.TargetInvocationException t && t.InnerException != null ? t.InnerException : e;
+                FlickPullPlugin.Log.LogWarning($"could not take {h.target.name} out of {where} again: {inner.GetType().Name}: {inner.Message}");
+            }
+            h.Release();
+        }
+
+        // The storage and whatever it belongs to: every collider under the owner (the InVentO machine is the grid's
+        // parent), plus those of sensors the owner points to (InVentO.objectSensor). InVentO catches items thrown
+        // into it (ThrowTriggerEnter), and a flick-pulled item starts inside it, so it was caught mid-flight.
+        static Collider[] OwnerColliders(GridStorage grid)
+        {
+            var all = new System.Collections.Generic.HashSet<Collider>();
+            Transform root = grid.transform.parent != null ? grid.transform.parent : grid.transform;
+            foreach (Collider c in root.GetComponentsInChildren<Collider>(true)) all.Add(c);
+            foreach (Component owner in root.GetComponents<Component>())
+            {
+                if (owner == null || owner.GetType().Namespace != "Footlong") continue;
+                foreach (var f in owner.GetType().GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
+                {
+                    if (!typeof(Component).IsAssignableFrom(f.FieldType)) continue;
+                    if (f.Name.IndexOf("sensor", StringComparison.OrdinalIgnoreCase) < 0 && f.Name.IndexOf("trigger", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    try
+                    {
+                        if (f.GetValue(owner) is Component s && s != null)
+                            foreach (Collider c in s.GetComponentsInChildren<Collider>(true)) all.Add(c);
+                    }
+                    catch (Exception) { }
+                }
+            }
+            all.RemoveWhere(c => c == null);
+            return all.ToArray();
+        }
+
+        // Debug Log only: one line about the item taken out of storage, to see what a storage does with it
+        static void Trace(Hand h, string what)
+        {
+            if (!FlickPullPlugin.DebugLog.Value || h.target == null) return;
+            try
+            {
+                Storable st = h.takenFrom;
+                Rigidbody rb = h.target.GetComponentInParent<Rigidbody>();
+                string where = st == null ? "?" : st.inStorage == null ? "out" : PathOf((st.inStorage as Component)?.transform);
+                FlickPullPlugin.Log.LogInfo($"[storage] {h.side} {h.target.name}: {what} | in storage: {where}, " +
+                    $"body {(rb == null ? "none" : rb.isKinematic ? "frozen" : "free")}, active {h.target.isActiveAndEnabled}, " +
+                    $"held {h.target.IsBeingHeld}, parent {PathOf(h.target.transform.parent)}, at {h.target.transform.position:F2}");
+            }
+            catch (Exception e) { FlickPullPlugin.Log.LogInfo($"[storage] trace failed: {e.Message}"); }
+        }
+
+        static string PathOf(Transform t)
+        {
+            if (t == null) return "none";
+            string s = t.name;
+            for (int i = 0; i < 3 && t.parent != null; i++) { t = t.parent; s = t.name + "/" + s; }
+            return s;
         }
 
         bool FinishTakeOut(Hand h)
@@ -264,6 +364,9 @@ namespace FlickPull
                 Physics.SyncTransforms();
             }
             h.colliders = body.GetComponentsInChildren<Collider>();
+            h.IgnoreStorage(true);
+            if (h.storageColliders != null)
+                Trace(h, $"its {h.colliders.Length} collider(s) ignore the storage's {h.storageColliders.Length} for the flight");
             return true;
         }
     }

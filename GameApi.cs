@@ -227,6 +227,44 @@ namespace FlickPull
         // ---------------------------------------------------------------------------------------------------------
         // the game's members that mention distance grabs, for the report when something is missing
 
+        // once: what the storage's owner (the InVentO machine) and the item types have that could take an item
+        // back, so a later version can keep the item out while it flies instead of putting it in the hand
+        static bool storageMembersLogged;
+        public static void LogStorageMembers(Component storage)
+        {
+            if (storageMembersLogged || storage == null) return;
+            storageMembersLogged = true;
+            try
+            {
+                var parts = new List<string>();
+                var owners = new List<Type>();
+                for (Transform t = storage.transform; t != null && owners.Count < 6; t = t.parent)
+                    foreach (Component c in t.GetComponents<Component>())
+                        if (c != null && c.GetType().Namespace == "Footlong" && !owners.Contains(c.GetType())) owners.Add(c.GetType());
+                foreach (Type t in owners)
+                    if (t.Name != "GridStorage" && t.Name != "Interactable") parts.Add(Members(t, null));
+                string[] words = { "distan", "pull", "grab", "collect", "absorb", "suck", "magnet", "deposit", "loose", "release", "store", "auto" };
+                foreach (Type t in gameTypes.Where(x => x.Name == "GridStorage" || x.Name == "Storable" || x.Name == "Throwable"))
+                    parts.Add(Members(t, words));
+                FlickPullPlugin.Log.LogInfo("storage members: " + string.Join(" ", parts));
+            }
+            catch (Exception e) { FlickPullPlugin.Log.LogInfo("storage members: lookup failed: " + e.Message); }
+        }
+
+        static string Members(Type t, string[] words)
+        {
+            var ms = new List<string>();
+            foreach (var m in t.GetMembers(Any | BindingFlags.DeclaredOnly))
+            {
+                string n = m.Name;
+                if (words != null && !words.Any(w => n.IndexOf(w, StringComparison.OrdinalIgnoreCase) >= 0)) continue;
+                if (m is MethodInfo mi) { if (mi.IsSpecialName) continue; ms.Add($"{n}({string.Join(",", mi.GetParameters().Select(p => p.ParameterType.Name))}):{mi.ReturnType.Name}"); }
+                else if (m is FieldInfo fi) ms.Add($"{n}:{fi.FieldType.Name}");
+                else if (m is PropertyInfo pi) ms.Add($"{n}:{pi.PropertyType.Name}");
+            }
+            return t.Name + " {" + string.Join("; ", ms.Distinct()) + "}";
+        }
+
         static string DistanceMembers()
         {
             var types = new[] { "InteractionHand", "Interactable", "Throwable", "Storable", "GridStorage", "Pocket", "IDistantGrabbable" };

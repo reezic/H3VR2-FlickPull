@@ -44,6 +44,10 @@ namespace FlickPull
             public Storable stored;               // in a storage: taken out on the flick
             public GridStorage grid;              // that storage
             public Vector3 slot;                  // where it is stored
+            public Collider[] storageColliders;   // the storage it came out of, kept from catching it again in flight
+            public Collider[] ignoring;           // the item's colliders that ignore storageColliders right now
+            public Storable takenFrom;            // Debug Log: the item taken out for this pull, watched for the trace
+            public bool retaken;                  // it went back into storage once and was taken to the hand
             public bool snap;                     // the game allows it but it cannot fly (frozen): it goes straight to the hand
             public float lockedAt;
             public bool ready;
@@ -68,10 +72,28 @@ namespace FlickPull
             // feedback
             public LineRenderer beam;
 
+            // A storage takes a loose item back when the item is inside its box (the InVentO machine's item starts
+            // its flight in there). For the flight only, the item and that storage's colliders ignore each other.
+            public void IgnoreStorage(bool on)
+            {
+                Collider[] mine = on ? colliders : ignoring;
+                if (storageColliders == null || mine == null) return;
+                foreach (Collider a in mine)
+                {
+                    if (a == null) continue;
+                    foreach (Collider b in storageColliders)
+                        if (b != null) Physics.IgnoreCollision(a, b, on);
+                }
+                ignoring = on ? mine : null;
+            }
+
             public void Release()
             {
+                IgnoreStorage(false);
+                storageColliders = null;
                 phase = Phase.Idle;
                 target = null; body = null; colliders = null; stored = null; grid = null; snap = false;
+                takenFrom = null; retaken = false;
                 ready = false; caught = false; reportedMiss = false; earlyFlickAt = -1f;
                 cand = null; nextSearch = 0f;
             }
@@ -266,10 +288,11 @@ namespace FlickPull
                 }
                 case Phase.TakingOut:
                 {
-                    if (h.target == null || h.target.IsBeingHeld) { h.Release(); return; }
-                    if (FinishTakeOut(h)) Launch(h);
+                    if (h.target == null || h.target.IsBeingHeld) { Trace(h, "is held now"); h.Release(); return; }
+                    if (FinishTakeOut(h)) { Trace(h, "can fly: launching"); Launch(h); }
                     else if (Time.unscaledTime - h.takeOutAt > TakeOutWait)
                     {
+                        Trace(h, $"still cannot fly after {TakeOutWait} s");
                         // it left storage but cannot fly (no physics body yet, or frozen): the game's own way
                         if (h.target.isActiveAndEnabled) Snap(h);
                         else
@@ -282,9 +305,16 @@ namespace FlickPull
                 }
                 case Phase.Pulling:
                 {
+                    if (h.takenFrom != null && h.takenFrom.inStorage != null)
+                    {
+                        Trace(h, "went back into storage during the pull");
+                        Retake(h);
+                        return;
+                    }
                     if (h.body == null || h.target == null || h.target.IsBeingHeld
                         || Time.time - h.launchedAt > h.flightTime + 0.4f)
                     {
+                        if (h.takenFrom != null) Trace(h, "pull over");
                         h.Release();
                         return;
                     }
