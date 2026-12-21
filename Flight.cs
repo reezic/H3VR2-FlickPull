@@ -249,12 +249,7 @@ namespace FlickPull
                 }
                 if (st != null && st.inStorage != null) { st.inStorage.Remove(st); Trace(h, "after Remove"); }
                 h.takenFrom = st;
-                if (h.grid != null)
-                {
-                    var own = new System.Collections.Generic.List<Collider>(h.grid.GetComponents<Collider>());
-                    if (h.grid.transform.parent != null) own.AddRange(h.grid.transform.parent.GetComponents<Collider>());
-                    h.storageColliders = own.ToArray();
-                }
+                if (h.grid != null) h.storageColliders = OwnerColliders(h.grid);
             }
             catch (Exception e)
             {
@@ -285,15 +280,14 @@ namespace FlickPull
             try
             {
                 Interactable item = h.target;
-                Component given = GameApi.CanTryDistantGrab && storage != null
-                    ? GameApi.TryDistantGrab(storage, item.transform.position) : null;
-                if (given == null && st.inStorage != null) st.inStorage.Remove(st);
-                if (given != null)
+                if (st.inStorage != null) st.inStorage.Remove(st);
+                Trace(h, "taken out again (Remove), into the hand");
+                if (!item.isActiveAndEnabled)
                 {
-                    var it = given.GetComponentInParent<Interactable>();
-                    if (it != null) item = MainInteractable(it, it.GetComponentInParent<Rigidbody>()) ?? it;
+                    FlickPullPlugin.Log.LogInfo($"{item.name} is out of {where} but not active; grab it by hand");
+                    h.Release();
+                    return;
                 }
-                Trace(h, $"taken out again ({(given != null ? "TryDistantGrab" : "Remove")}), into the hand");
                 h.hand.ForceGrab(item, NearestGrabPoint(h), InteractionHand.GrabInput.Grip);
                 FlickPullPlugin.Log.LogInfo($"{h.side} hand: {item.name} went back into {where}; took it straight to the hand");
             }
@@ -303,6 +297,33 @@ namespace FlickPull
                 FlickPullPlugin.Log.LogWarning($"could not take {h.target.name} out of {where} again: {inner.GetType().Name}: {inner.Message}");
             }
             h.Release();
+        }
+
+        // The storage and whatever it belongs to: every collider under the owner (the InVentO machine is the grid's
+        // parent), plus those of sensors the owner points to (InVentO.objectSensor). InVentO catches items thrown
+        // into it (ThrowTriggerEnter), and a flick-pulled item starts inside it, so it was caught mid-flight.
+        static Collider[] OwnerColliders(GridStorage grid)
+        {
+            var all = new System.Collections.Generic.HashSet<Collider>();
+            Transform root = grid.transform.parent != null ? grid.transform.parent : grid.transform;
+            foreach (Collider c in root.GetComponentsInChildren<Collider>(true)) all.Add(c);
+            foreach (Component owner in root.GetComponents<Component>())
+            {
+                if (owner == null || owner.GetType().Namespace != "Footlong") continue;
+                foreach (var f in owner.GetType().GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
+                {
+                    if (!typeof(Component).IsAssignableFrom(f.FieldType)) continue;
+                    if (f.Name.IndexOf("sensor", StringComparison.OrdinalIgnoreCase) < 0 && f.Name.IndexOf("trigger", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    try
+                    {
+                        if (f.GetValue(owner) is Component s && s != null)
+                            foreach (Collider c in s.GetComponentsInChildren<Collider>(true)) all.Add(c);
+                    }
+                    catch (Exception) { }
+                }
+            }
+            all.RemoveWhere(c => c == null);
+            return all.ToArray();
         }
 
         // Debug Log only: one line about the item taken out of storage, to see what a storage does with it
