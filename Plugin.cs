@@ -34,6 +34,7 @@ namespace FlickPull
         internal static ConfigEntry<bool> Enabled;
         internal static ConfigEntry<Sensitivity> FlickSensitivity;
         internal static ConfigEntry<float> LockTime;
+        internal static ConfigEntry<float> MinDistance;
         internal static ConfigEntry<bool> AutoCatch;
         internal static ConfigEntry<bool> ShowBeam;
         internal static ConfigEntry<bool> Highlight;
@@ -50,6 +51,9 @@ namespace FlickPull
             LockTime = Config.Bind("General", "Lock Time", 0.15f,
                 new ConfigDescription("Seconds an item must stay locked before a flick pulls it (the beam turns from orange to green meanwhile).",
                     new AcceptableValueRange<float>(0.05f, 0.5f)));
+            MinDistance = Config.Bind("General", "Min Distance", 0.45f,
+                new ConfigDescription("Items nearer than this (metres from your hand) are not targeted; grab those normally.",
+                    new AcceptableValueRange<float>(0.1f, 1f)));
             AutoCatch = Config.Bind("General", "Auto-Catch", true,
                 "Catch the item when it reaches your hand if grip is still held. Off: squeeze again to catch it yourself.");
             ShowBeam = Config.Bind("General", "Show Beam", true, "Draw a line to the item you are pointing at: orange to green while locking, green when ready to pull.");
