@@ -224,6 +224,44 @@ namespace FlickPull
 
         public static bool CanTryDistantGrab => tryDistantGrab != null;
 
+        // MultiGrabInstance.Create(profile, List<Throwable> items, hand, bool): the game's bundle of a stack. The item
+        // itself goes first, then the game's candidates. Gives back the bundle's own Throwable (or the instance).
+        static MethodInfo createStack;
+        static bool stackLooked;
+        public static Component MakeStack(Component throwable, System.Collections.IList candidates, out string how)
+        {
+            Type tt = throwable.GetType();
+            if (!stackLooked)
+            {
+                stackLooked = true;
+                Type mgi = gameTypes?.FirstOrDefault(t => t.Name == "MultiGrabInstance");
+                createStack = mgi?.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+                    .FirstOrDefault(m => m.Name == "Create" && m.GetParameters().Length == 4);
+                if (createStack == null) FlickPullPlugin.Log.LogInfo("stack: MultiGrabInstance.Create not found" +
+                    (mgi != null ? ": " + Members(mgi, new[] { "create", "add", "grab" }) : ""));
+            }
+            if (createStack == null) { how = "no way to bundle"; return null; }
+            var ps = createStack.GetParameters();
+            var list = (System.Collections.IList)Activator.CreateInstance(ps[1].ParameterType);
+            list.Add(throwable);
+            foreach (object c in candidates) if (c != null && !list.Contains(c)) list.Add(c);
+            object profile = Get(throwable, "multiGrabProfile");
+            object made = createStack.Invoke(null, new object[] { profile, list, null, false });
+            how = $"MultiGrabInstance.Create with {list.Count} items";
+            if (Get(throwable, "parentMultiGrab") is object parent && parent != null && made == null) made = parent;
+            if (made is Component mc)
+            {
+                foreach (Component c in mc.GetComponentsInParent<Component>())
+                    if (c != null && c.GetType() == tt && !ReferenceEquals(c, throwable)) return c;
+                return mc;
+            }
+            // not a component: the instance's own Throwable, if it keeps one
+            foreach (string n in new[] { "throwable", "Throwable", "root", "mainThrowable", "self" })
+                if (made != null && Get(made, n) is Component c && c != null) return c;
+            how += $", gave {(made == null ? "nothing" : made.GetType().Name + " (" + Members(made.GetType(), new[] { "throw", "root", "body", "transform" }) + ")")}";
+            return null;
+        }
+
         // a game method or property by name, no arguments: null if it is missing or throws (cached per type)
         static readonly Dictionary<string, MethodInfo> calls = new Dictionary<string, MethodInfo>();
         public static object Call(object o, string name)

@@ -83,32 +83,27 @@ namespace FlickPull
         // ---------------------------------------------------------------------------------------------------------
         // the flight
 
-        // A stack (loose rounds and the like): the game's own distance grab of a loose item, Throwable.TryDistantGrab,
-        // is asked to take it, so the items that come along are exactly the ones the game would pick
-        // (FindMultiGrabCandidates); what it gives back is what flies.
+        // A stack (loose rounds and the like): the items that come along are the game's own pick,
+        // Throwable.FindMultiGrabCandidates, bundled with the game's MultiGrabInstance.Create (no hand), as a grab of
+        // a stack bundles them. The bundle is what flies, and what is caught.
         void GatherStack(Hand h)
         {
             Component thr = h.target != null ? (Component)h.target.throwable : null;
-            if (thr == null || !GameApi.CanTryDistantGrab) return;
+            if (thr == null) return;
             if (!(GameApi.Call(thr, "CanMultiGrab") is bool can) || !can) return;
-            int candidates = GameApi.Call(thr, "FindMultiGrabCandidates") is System.Collections.ICollection list ? list.Count : -1;
-            if (candidates == 0) return;
+            if (!(GameApi.Call(thr, "FindMultiGrabCandidates") is System.Collections.IList found) || found.Count == 0) return;
             try
             {
-                Component given = GameApi.TryDistantGrab(thr, thr.transform.position);
-                if (given == null)
-                {
-                    FlickPullPlugin.Log.LogInfo($"stack: the game gave nothing for {h.target.name} ({candidates} nearby); pulling it alone");
-                    return;
-                }
-                var it = given.GetComponentInParent<Interactable>();
-                Rigidbody body = given.GetComponentInParent<Rigidbody>();
-                bool stack = GameApi.Call(given, "IsMultiGrab") is bool m && m;
-                FlickPullPlugin.Log.LogInfo($"stack: {h.target.name} with {candidates} nearby -> the game gave {given.name}, " +
-                    $"stack {stack}, body {(body == null ? "none" : body.isKinematic ? "frozen" : "free")}");
+                Component bundle = GameApi.MakeStack(thr, found, out string how);
+                Interactable it = bundle != null ? bundle.GetComponentInParent<Interactable>() : null;
+                Rigidbody body = bundle != null ? bundle.GetComponentInParent<Rigidbody>() : null;
+                FlickPullPlugin.Log.LogInfo($"stack: {h.target.name} with {found.Count} picked by the game -> {how}; " +
+                    $"bundle {(bundle != null ? bundle.name : "none")}, item {(it != null ? it.name : "none")}, " +
+                    $"body {(body == null ? "none" : body.isKinematic ? "frozen" : "free")}, " +
+                    $"{h.target.name} in it: {GameApi.Call(thr, "IsMultiGrabChild")}");
                 if (it != null && body != null && !body.isKinematic)
                 {
-                    h.target = MainInteractable(it, body) ?? it;
+                    h.target = it;
                     h.body = body;
                     h.colliders = body.GetComponentsInChildren<Collider>();
                 }
@@ -116,7 +111,7 @@ namespace FlickPull
             catch (Exception e)
             {
                 var inner = e is System.Reflection.TargetInvocationException t && t.InnerException != null ? t.InnerException : e;
-                FlickPullPlugin.Log.LogInfo($"stack: the game's grab of {h.target.name} failed ({inner.GetType().Name}: {inner.Message}); pulling it alone");
+                FlickPullPlugin.Log.LogInfo($"stack: bundling {h.target.name} failed ({inner.GetType().Name}: {inner.Message}); pulling it alone");
             }
         }
 
