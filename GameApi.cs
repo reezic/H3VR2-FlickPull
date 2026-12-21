@@ -251,8 +251,9 @@ namespace FlickPull
             if (Get(throwable, "parentMultiGrab") is object parent && parent != null && made == null) made = parent;
             if (made is Component mc)
             {
-                foreach (Component c in mc.GetComponentsInParent<Component>())
-                    if (c != null && c.GetType() == tt && !ReferenceEquals(c, throwable)) return c;
+                for (Transform t = mc.transform; t != null; t = t.parent)
+                    foreach (Component c in t.GetComponents<Component>())
+                        if (c != null && c.GetType() == tt && !ReferenceEquals(c, throwable)) return c;
                 return mc;
             }
             // not a component: the instance's own Throwable, if it keeps one
