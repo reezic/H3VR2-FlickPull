@@ -176,13 +176,13 @@ namespace FlickPull
             HoldHover(right);
         }
 
-        // While a hand is locked on or pulling, with grip held, the game's own hand must not pick up what it passes
-        // through (a vest or belt slot during the flick): its hover mask is set to nothing until the pull is over
-        // and grip is let go (or the hand holds something), then put back as it was.
+        // While grip is held through a lock and a pull, the game's own hand must not pick up what it passes through
+        // (a vest or belt slot during the flick): its hover mask is set to nothing until grip is let go (or the hand
+        // holds something), then put back as it was. A new squeeze during the pull is Flick Pull's catch (below).
         void HoldHover(Hand h)
         {
             if (h.hand == null) return;
-            bool keep = h.phase != Phase.Idle || (h.hoverHeld && !h.hand.IsHoldingSomething && GripHeld(h));
+            bool keep = GripHeld(h) && (h.phase != Phase.Idle || (h.hoverHeld && !h.hand.IsHoldingSomething));
             if (keep == h.hoverHeld) return;
             h.hoverHeld = GameApi.HoldHover(h.hand, keep) && keep;
         }
@@ -350,6 +350,9 @@ namespace FlickPull
                     bool passing = d < PassCatchDistance && d > h.lastCatchDist + 0.002f;
                     h.lastCatchDist = Mathf.Min(h.lastCatchDist, d);
                     if (grip && FlickPullPlugin.AutoCatch.Value && !h.caught && (d < CatchDistance || passing))
+                        Catch(h);
+                    // Auto-Catch off: squeezing again near the item catches it (the game's hand does not see it then)
+                    else if (gripDown && !FlickPullPlugin.AutoCatch.Value && !h.caught && d < PassCatchDistance)
                         Catch(h);
                     else if (h.caught && !h.reportedMiss && Time.unscaledTime > h.catchCheckAt)
                     {
