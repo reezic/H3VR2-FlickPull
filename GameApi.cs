@@ -227,6 +227,65 @@ namespace FlickPull
         // ---------------------------------------------------------------------------------------------------------
         // the game's members that mention distance grabs, for the report when something is missing
 
+        // InteractionHand.HoverMask: set to nothing while Flick Pull holds a hand (see FlickPull.HoldHover), its own
+        // value kept here and put back. Field or settable property, found once; missing = nothing is held.
+        static MemberInfo hoverMember;
+        static bool hoverLooked;
+        static readonly Dictionary<InteractionHand, int> heldHover = new Dictionary<InteractionHand, int>();
+
+        public static int RealHoverMask(InteractionHand hand)
+            => hand != null && heldHover.TryGetValue(hand, out int m) ? m : hand != null ? hand.HoverMask.value : 0;
+
+        public static bool HoldHover(InteractionHand hand, bool hold)
+        {
+            if (hand == null) return false;
+            if (!hoverLooked)
+            {
+                hoverLooked = true;
+                var t = typeof(InteractionHand);
+                hoverMember = (MemberInfo)t.GetField("HoverMask", Any) ?? t.GetProperty("HoverMask", Any);
+                if (hoverMember is PropertyInfo p && p.GetSetMethod(true) == null)
+                    hoverMember = null;
+                // a getter-only HoverMask reads a field: the usual names for one
+                if (hoverMember == null)
+                    foreach (string n in new[] { "<HoverMask>k__BackingField", "hoverMask", "_hoverMask", "m_HoverMask", "hoverLayerMask", "hoverLayers" })
+                    {
+                        var fi = t.GetField(n, Any);
+                        if (fi != null && fi.FieldType == typeof(LayerMask)) { hoverMember = fi; break; }
+                    }
+                if (hoverMember == null)
+                    FlickPullPlugin.Log.LogInfo("InteractionHand.HoverMask cannot be set: the hand may still grab what it passes during a pull. " +
+                        "InteractionHand: " + Members(t, new[] { "hover", "grab", "mask", "near", "detect", "overlap", "candidate", "grip" }));
+            }
+            if (hoverMember == null) return false;
+            try
+            {
+                if (hold)
+                {
+                    if (!heldHover.ContainsKey(hand)) heldHover[hand] = hand.HoverMask.value;
+                    SetMember(hand, new LayerMask { value = 0 });
+                }
+                else if (heldHover.TryGetValue(hand, out int m))
+                {
+                    SetMember(hand, new LayerMask { value = m });
+                    heldHover.Remove(hand);
+                }
+                return true;
+            }
+            catch (Exception e)
+            {
+                FlickPullPlugin.Log.LogInfo($"InteractionHand.HoverMask cannot be set ({e.Message})");
+                hoverMember = null;
+                return false;
+            }
+        }
+
+        static void SetMember(object o, object v)
+        {
+            if (hoverMember is FieldInfo f) f.SetValue(o, v);
+            else ((PropertyInfo)hoverMember).SetValue(o, v, null);
+        }
+
         // once: what the storage's owner (the InVentO machine) and the item types have that could take an item
         // back, so a later version can keep the item out while it flies instead of putting it in the hand
         static bool storageMembersLogged;

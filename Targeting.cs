@@ -174,7 +174,7 @@ namespace FlickPull
             if (searchSkip < 0)
                 searchSkip = Layers("Environment", "PlayerBarrier", "PlayerBarrierWalkable", "TeleportBlocker",
                     "CharacterController", "ProjectileBlocker", "DistantGrabBlocker", "Ignore Raycast");
-            return (hand.HoverMask.value | Physics.DefaultRaycastLayers) & ~searchSkip;
+            return (GameApi.RealHoverMask(hand) | Physics.DefaultRaycastLayers) & ~searchSkip;
         }
 
         // what blocks the view: everything except the game's invisible walls for the player and its trigger layers
