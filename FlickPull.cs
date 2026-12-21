@@ -66,7 +66,9 @@ namespace FlickPull
             // the flight
             public Vector3 flick;                 // the hand's velocity at the flick, which shapes the flight
             public float launchedAt, flightTime, takeOutAt;
-            public Vector3 gravity, bend;
+            public Vector3 gravity;
+            public bool blocked;                  // the item hit something: no more steering
+            public FlightContact contact;         // notes that hit; switched off when the pull ends
             public bool caught, reportedMiss;
             public float lastCatchDist, catchCheckAt;
 
@@ -90,6 +92,8 @@ namespace FlickPull
 
             public void Release()
             {
+                if (contact != null) contact.End();
+                contact = null; blocked = false;
                 IgnoreStorage(false);
                 storageColliders = null;
                 phase = Phase.Idle;

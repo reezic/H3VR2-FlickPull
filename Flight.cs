@@ -13,8 +13,9 @@ namespace FlickPull
     {
         const float MaxLaunchSpeed = 25f;
         const float MaxSwing = 7f;              // m/s of flick-shaped sideways or upward launch
-        const float SteerRate = 8.1f;           // 1/s: about 15% of the way to the planned velocity per 50 Hz step
+        const float SteerRate = 5f;             // 1/s: a light correction, about 10% of the way to the planned velocity per 50 Hz step
         const float SteerCutoff = 0.05f;        // the last part of the flight is not steered
+        const float SwingKeep = 0.35f;          // how much of the flick's sideways or upward motion the launch takes
 
         // flick thresholds per sensitivity: hand speed toward the player (m/s), wrist pitch speed (rad/s)
         static readonly float[] FlickSpeed = { 1.5f, 1.0f, 0.7f };
@@ -123,20 +124,21 @@ namespace FlickPull
             float dist = Vector3.Distance(from, to);
             Vector3 line = dist > 1e-3f ? (to - from) / dist : Vector3.up;
 
-            // the flick shapes the flight: the part of the hand's motion straight back toward you makes it
-            // quicker and more direct, the rest (up, or to the side) sends it out that way first, in an arc
-            // that still ends in your hand
+            // a throw: launched once on an arc that ends in your hand, then real physics (gravity, drag, collisions)
+            // with a light correction toward the hand (Steer). The flick shapes it: the part of the hand's motion
+            // straight back toward you makes it quicker, the rest (up, or to the side) sends it out that way a little
+            // first, and the correction brings it round.
             Vector3 flick = h.flick;
             float back = Mathf.Max(0f, Vector3.Dot(flick, line));
             Vector3 across = flick - Vector3.Dot(flick, line) * line;
             float t = Mathf.Clamp(0.4f + dist * 0.05f, 0.45f, 1.0f) / (1f + 0.15f * back);
             h.flightTime = Mathf.Max(0.35f, t);
-            Vector3 swing = Vector3.ClampMagnitude(across * Mathf.Clamp(dist * 0.35f, 0.4f, 2f), MaxSwing);
+            Vector3 swing = Vector3.ClampMagnitude(across * Mathf.Clamp(dist * 0.35f, 0.4f, 2f), MaxSwing) * SwingKeep;
 
             h.gravity = b.useGravity ? Physics.gravity : Vector3.zero;
-            h.bend = -2f * swing / h.flightTime;   // undoes the swing exactly by the end of the flight
+            h.blocked = false;
             b.WakeUp();
-            b.linearVelocity = Ballistic(from, to, h.flightTime, h.gravity + h.bend);
+            b.linearVelocity = Ballistic(from, to, h.flightTime, h.gravity) + swing;
             b.angularVelocity *= 0.1f;
             h.launchedAt = Time.time;
             h.phase = Phase.Pulling;
@@ -144,6 +146,9 @@ namespace FlickPull
             h.reportedMiss = false;
             h.lastCatchDist = float.MaxValue;
             if (h.colliders == null) h.colliders = b.GetComponentsInChildren<Collider>();
+            h.contact = b.gameObject.GetComponent<FlightContact>();
+            if (h.contact == null) h.contact = b.gameObject.AddComponent<FlightContact>();
+            h.contact.Begin(h.hand, h.target.name);
             Haptic(h.side, 0.6f, 0.06f);
             if (FlickPullPlugin.Sound.Value) GameSound.PullSound(h.hand);
             FlickPullPlugin.Log.LogInfo($"{h.side} hand pulls {h.target.name} from {dist:F1} m ({h.flightTime:F2} s, swing {swing.magnitude:F1} m/s)");
@@ -155,24 +160,23 @@ namespace FlickPull
             return Vector3.ClampMagnitude(v, MaxLaunchSpeed);
         }
 
-        // every physics step of a flight: cancel the item's drag (so the arc lands where planned), apply the bend of
-        // the flick-shaped arc, and steer toward the hand as it moves, by an amount per second, not per step
+        // every physics step of a flight: a light correction toward where the hand is now, until the item hits
+        // something (a wall, a shelf, another item) or the flight time is up; after that it is left to physics
         void Steer(Hand h)
         {
-            if (h.phase != Phase.Pulling || h.body == null || h.hand == null || h.caught) return;
-            float dt = Time.fixedDeltaTime;
-            float remaining = h.flightTime - (Time.time - h.launchedAt);
-            if (remaining < -0.2f) return;
-            Rigidbody b = h.body;
-            Vector3 v = b.linearVelocity * (1f + b.linearDamping * dt);
-            if (remaining > 0f) v += h.bend * dt;
-            if (remaining >= SteerCutoff)
+            if (h.phase != Phase.Pulling || h.body == null || h.hand == null || h.caught || h.blocked) return;
+            if (h.contact != null && h.contact.hit != null)
             {
-                Vector3 to = h.hand.transform.position + Vector3.up * 0.05f;
-                Vector3 want = Ballistic(b.worldCenterOfMass, to, remaining, h.gravity + h.bend);
-                v = Vector3.Lerp(v, want, 1f - Mathf.Exp(-SteerRate * dt));
+                h.blocked = true;
+                FlickPullPlugin.Log.LogInfo($"{h.side} hand: {h.target.name} hit {h.contact.hit} and stopped");
+                return;
             }
-            b.linearVelocity = v;
+            float remaining = h.flightTime - (Time.time - h.launchedAt);
+            if (remaining < SteerCutoff) return;
+            Rigidbody b = h.body;
+            Vector3 to = h.hand.transform.position + Vector3.up * 0.05f;
+            Vector3 want = Ballistic(b.worldCenterOfMass, to, remaining, h.gravity);
+            b.linearVelocity = Vector3.Lerp(b.linearVelocity, want, 1f - Mathf.Exp(-SteerRate * Time.fixedDeltaTime));
         }
 
         float DistanceToItem(Hand h, Vector3 p)
@@ -401,5 +405,39 @@ namespace FlickPull
                 Trace(h, $"its {h.colliders.Length} collider(s) ignore the storage's {h.storageColliders.Length} for the flight");
             return true;
         }
+    }
+
+    // Put on a pulled item for its flight: notes the first real hit (not the player, not a light touch, not in the
+    // first moment while it leaves what it lay on). Flick Pull stops steering then. Removed when the pull ends.
+    public sealed class FlightContact : MonoBehaviour
+    {
+        public string hit;
+        float since;
+        Transform player;
+
+        public void Begin(InteractionHand hand, string item)
+        {
+            hit = null;
+            since = Time.time;
+            enabled = true;
+            Player p = null;
+            try { p = Singleton<Player>.I; } catch (Exception) { }
+            player = p != null ? p.transform : hand != null ? hand.transform.root : null;
+        }
+
+        public void End() { hit = null; enabled = false; }
+
+        void OnCollisionEnter(Collision c)
+        {
+            if (!enabled || hit != null || c == null || c.collider == null) return;
+            if (Time.time - since < HitGraceTime) return;
+            if (player != null && c.collider.transform.IsChildOf(player)) return;
+            Rigidbody mine = GetComponent<Rigidbody>();
+            float taken = mine != null && mine.mass > 0f ? c.impulse.magnitude / mine.mass : c.relativeVelocity.magnitude;
+            if (taken < HitSpeedMin) return;
+            hit = c.collider.name;
+        }
+
+        const float HitGraceTime = 0.1f, HitSpeedMin = 0.8f;
     }
 }
