@@ -28,7 +28,7 @@ namespace FlickPull
     public sealed class FlickPullPlugin : BaseUnityPlugin
     {
         public const string Guid = "flickpull.retubed";
-        public const string Version = "1.2.0"; // keep in step with manifest.json
+        public const string Version = "1.3.0"; // keep in step with manifest.json
 
         internal static ManualLogSource Log;
         internal static ConfigEntry<bool> Enabled;
