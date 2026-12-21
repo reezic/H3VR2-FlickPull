@@ -1,8 +1,8 @@
 // Flick Pull: stacks (to-do 7). When the item pulled is one the game grabs as a stack (loose rounds and the like),
 // the rest of the stack, the game's own pick (Throwable.FindMultiGrabCandidates), flies too: each item on its own,
-// a moment after the one before, on its own throw. The hand catches the first; the others wait at the hand as they
-// come close, and join the stack in the hand together once the last is in: the game's MultiGrabInstance.AddChild
-// when the hand holds a stack, or MultiGrabInstance.Create with the hand when it holds one item. Items that are not caught fly on and land, each on its own.
+// a moment after the one before, on its own throw. The hand catches the first; the others join the stack in the
+// hand as they come close, eased in the game's way: MultiGrabInstance.AddChild when the hand holds a stack, or
+// MultiGrabInstance.Create with the hand when it holds one item. Items that are not caught fly on and land, each on its own.
 
 using System;
 using System.Collections.Generic;
@@ -17,7 +17,6 @@ namespace FlickPull
         const float StackSpread = 0.25f;        // m/s of sideways scatter per item, so they do not fly as one
         const float JoinDistance = 0.2f;        // from the hand to an item: it joins the stack in the hand
         const int MaxStack = 30;
-        const float StackWaitMax = 0.8f;       // s the first item waits at the hand for the rest of its stack
 
         sealed class Follower
         {
@@ -115,9 +114,8 @@ namespace FlickPull
             }
         }
 
-        // frames: the ones that reach the hand wait there; once none of a hand's stack is still on its way, they all
-        // join the stack in the hand at once (each join moves the hand to the stack's new grip, so one join, not one
-        // per round)
+        // frames: the ones that reach the hand join the stack in it, with the game's smooth pickup (ease-in); one that
+        // comes before the hand holds anything waits there for the first catch
         void StepStack()
         {
             foreach (Follower f in followers)
@@ -184,7 +182,6 @@ namespace FlickPull
             foreach (Follower f in followers)
             {
                 if (f.owner != h || f.done) continue;
-                if (!f.arrived && (!f.launched || !f.blocked)) return;    // still on its way: wait for it
                 if (f.arrived) waiting.Add(f);
             }
             if (waiting.Count == 0 || h.hand == null || !h.hand.IsHoldingSomething || h.phase != Phase.Idle) return;

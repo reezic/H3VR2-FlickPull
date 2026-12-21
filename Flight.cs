@@ -134,13 +134,6 @@ namespace FlickPull
         void Steer(Hand h)
         {
             if (h.phase != Phase.Pulling || h.body == null || h.hand == null || h.caught) return;
-            if (h.parkedSince >= 0f)
-            {
-                Vector3 at = h.hand.transform.position + Vector3.up * 0.05f;
-                h.body.linearVelocity = Vector3.ClampMagnitude((at - h.body.worldCenterOfMass) / 0.06f, 10f);
-                h.body.angularVelocity *= 0.5f;
-                return;
-            }
             if (h.blocked) return;
             if (h.contact != null && h.contact.hit != null)
             {

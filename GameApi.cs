@@ -229,7 +229,21 @@ namespace FlickPull
         // MultiGrabInstance.Create(profile, items, hand, false).
         static Type stackType;
         static MethodInfo createStack, addChild;
-        static bool stackLooked;
+        static bool stackLooked, createEase, addEase;
+
+        // the bool a stack method takes: by its name, true when it asks for the smooth pickup (ease / animate /
+        // smooth), false when it asks to skip it (instant / snap / immediate); otherwise the given default
+        static bool EaseFlag(MethodInfo m, bool fallback)
+        {
+            var p = m?.GetParameters().LastOrDefault(x => x.ParameterType == typeof(bool));
+            string n = p?.Name?.ToLowerInvariant() ?? "";
+            if (n.Contains("instant") || n.Contains("snap") || n.Contains("immediate") || n.Contains("skip")) return false;
+            if (n.Contains("ease") || n.Contains("anim") || n.Contains("smooth") || n.Contains("lerp")) return true;
+            return fallback;
+        }
+
+        static string Params(MethodInfo m) => m == null ? "missing" : string.Join(", ", m.GetParameters().Select(p => p.ParameterType.Name + " " + p.Name));
+
         public static string JoinStack(Interactable held, IList<Component> adds, InteractionHand hand)
         {
             if (!stackLooked)
@@ -241,6 +255,9 @@ namespace FlickPull
                 addChild = stackType?.GetMethods(Inst).FirstOrDefault(m => m.Name == "AddChild" && m.GetParameters().Length == 2);
                 if (createStack == null || addChild == null)
                     FlickPullPlugin.Log.LogInfo("stack: MultiGrabInstance " + (stackType != null ? Members(stackType, null) : "not found"));
+                createEase = EaseFlag(createStack, true);
+                addEase = EaseFlag(addChild, true);
+                FlickPullPlugin.Log.LogInfo($"stack: Create({Params(createStack)}) -> {createEase}, AddChild({Params(addChild)}) -> {addEase}");
             }
             // a held stack: the MultiGrabInstance on the held object (or above it)
             Component instance = null;
@@ -250,7 +267,7 @@ namespace FlickPull
             if (instance != null)
             {
                 if (addChild == null) return "the hand holds a stack, no AddChild";
-                foreach (Component add in adds) addChild.Invoke(instance, new object[] { add, true });
+                foreach (Component add in adds) addChild.Invoke(instance, new object[] { add, addEase });
                 return $"AddChild to the held stack x{adds.Count}";
             }
             Component one = held.throwable;
@@ -259,7 +276,7 @@ namespace FlickPull
             var list = (System.Collections.IList)Activator.CreateInstance(createStack.GetParameters()[1].ParameterType);
             list.Add(one);
             foreach (Component add in adds) if (!list.Contains(add)) list.Add(add);
-            createStack.Invoke(null, new object[] { Get(one, "multiGrabProfile"), list, hand, false });
+            createStack.Invoke(null, new object[] { Get(one, "multiGrabProfile"), list, hand, createEase });
             return $"MultiGrabInstance.Create with the hand, {list.Count} items";
         }
 
