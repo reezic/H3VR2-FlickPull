@@ -17,6 +17,8 @@ namespace FlickPull
         static readonly string[] SensitivityLabels = { "Low", "Medium", "High" };
         static readonly float[] LockTimes = { 0.05f, 0.1f, 0.15f, 0.2f, 0.3f };
         static readonly string[] LockTimeLabels = { "0.05 s", "0.1 s", "0.15 s", "0.2 s", "0.3 s" };
+        static readonly float[] MinDistances = { 0.15f, 0.25f, 0.35f, 0.45f, 0.6f };
+        static readonly string[] MinDistanceLabels = { "0.15 m", "0.25 m", "0.35 m", "0.45 m", "0.6 m" };
         const float DisabledAlpha = 0.35f;
 
         readonly List<Component> dependents = new List<Component>();
@@ -60,11 +62,19 @@ namespace FlickPull
             });
 
             var lockTime = c.PortAddRow(Key, c.PortFixedSliderPrefab);
-            lockTime.SetOptions("Lock Time", LockTimeLabels, () => NearestLockTime(FlickPullPlugin.LockTime.Value));
+            lockTime.SetOptions("Lock Time", LockTimeLabels, () => Nearest(LockTimes, FlickPullPlugin.LockTime.Value));
             lockTime.OnChange.AddListener(i =>
             {
                 float v = LockTimes[Mathf.Clamp(i, 0, LockTimes.Length - 1)];
                 if (!Mathf.Approximately(FlickPullPlugin.LockTime.Value, v)) FlickPullPlugin.LockTime.Value = v;
+            });
+
+            var minDistance = c.PortAddRow(Key, c.PortFixedSliderPrefab);
+            minDistance.SetOptions("Min Distance", MinDistanceLabels, () => Nearest(MinDistances, FlickPullPlugin.MinDistance.Value));
+            minDistance.OnChange.AddListener(i =>
+            {
+                float v = MinDistances[Mathf.Clamp(i, 0, MinDistances.Length - 1)];
+                if (!Mathf.Approximately(FlickPullPlugin.MinDistance.Value, v)) FlickPullPlugin.MinDistance.Value = v;
             });
 
             var autoCatch = c.PortAddRow(Key, c.PortTogglePrefab);
@@ -85,6 +95,7 @@ namespace FlickPull
 
             dependents.Add(sens);
             dependents.Add(lockTime);
+            dependents.Add(minDistance);
             dependents.Add(autoCatch);
             dependents.Add(beam);
             dependents.Add(highlight);
@@ -92,11 +103,11 @@ namespace FlickPull
             UpdateStates();
         }
 
-        static int NearestLockTime(float v)
+        static int Nearest(float[] options, float v)
         {
             int best = 0;
-            for (int i = 1; i < LockTimes.Length; i++)
-                if (Mathf.Abs(LockTimes[i] - v) < Mathf.Abs(LockTimes[best] - v)) best = i;
+            for (int i = 1; i < options.Length; i++)
+                if (Mathf.Abs(options[i] - v) < Mathf.Abs(options[best] - v)) best = i;
             return best;
         }
 
