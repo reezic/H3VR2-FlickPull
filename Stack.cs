@@ -1,8 +1,8 @@
 // Flick Pull: stacks (to-do 7). When the item pulled is one the game grabs as a stack (loose rounds and the like),
 // the rest of the stack, the game's own pick (Throwable.FindMultiGrabCandidates), flies too: each item on its own,
 // a moment after the one before, on its own throw. The hand catches the first; each one after that joins the stack
-// in the hand as it comes close, through the game's own Throwable.TryMultiGrab(hand) (and, if that leaves it out,
-// MultiGrabInstance.Create with the hand). Items that are not caught fly on and land, each on its own.
+// in the hand as it comes close: the game's MultiGrabInstance.AddChild when the hand holds a stack, or
+// MultiGrabInstance.Create with the hand when it holds one item. Items that are not caught fly on and land, each on its own.
 
 using System;
 using System.Collections.Generic;
@@ -149,16 +149,11 @@ namespace FlickPull
                     return;
                 }
                 Interactable held = hand.HoldingInteractable;
-                Component heldThrowable = held != null ? (Component)held.throwable : null;
-                if (heldThrowable == null) return;
-                // the game's own: the held stack takes the items of its kind near it
-                var tryMulti = heldThrowable.GetType().GetMethod("TryMultiGrab", new[] { typeof(InteractionHand) });
-                tryMulti?.Invoke(heldThrowable, new object[] { hand });
-                if (GameApi.Call(f.throwable, "IsMultiGrabChild") is bool inStack && inStack) { f.done = true; return; }
-                // else bundle the held item(s) and this one in the hand, as the game's stack grab does
-                Component made = GameApi.JoinStack(heldThrowable, f.throwable, hand, out string how);
+                if (held == null) return;
+                string how = GameApi.JoinStack(held, f.throwable, hand);
                 bool joined = GameApi.Call(f.throwable, "IsMultiGrabChild") is bool j && j;
-                FlickPullPlugin.Log.LogInfo($"stack: {f.item.name} reached the hand; TryMultiGrab left it out, {how}: joined {joined}");
+                if (!joined || FlickPullPlugin.DebugLog.Value)
+                    FlickPullPlugin.Log.LogInfo($"stack: {f.item.name} reached the hand; {how}: joined {joined}");
                 f.done = true;
             }
             catch (Exception e)

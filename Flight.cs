@@ -3,6 +3,7 @@
 // the item's drag cancelled while it flies), the catch, and the game's own way for items that cannot fly.
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Footlong;
 using UnityEngine;
@@ -375,13 +376,16 @@ namespace FlickPull
         }
     }
 
-    // Put on a pulled item for its flight: notes the first real hit (not the player, not a light touch, not in the
-    // first moment while it leaves what it lay on). Flick Pull stops steering then. Removed when the pull ends.
+    // Put on a pulled item for its flight: notes the first real hit (not the player or its hands, not a light touch,
+    // not in the first moment while it leaves what it lay on). Flick Pull stops steering then. While it flies, the
+    // item also passes through the player and the hands (so a round does not bounce off the palm before it is
+    // caught); that is undone when the pull ends.
     public sealed class FlightContact : MonoBehaviour
     {
         public string hit;
         float since;
         Transform player;
+        Collider[] mine, theirs;
 
         public void Begin(InteractionHand hand, string item)
         {
@@ -391,17 +395,54 @@ namespace FlickPull
             Player p = null;
             try { p = Singleton<Player>.I; } catch (Exception) { }
             player = p != null ? p.transform : hand != null ? hand.transform.root : null;
+            Ignore(false);
+            mine = GetComponentsInChildren<Collider>();
+            theirs = PlayerColliders(p);
+            Ignore(true);
         }
 
-        public void End() { hit = null; enabled = false; }
+        public void End() { Ignore(false); hit = null; enabled = false; }
+
+        void OnDestroy() => Ignore(false);
+
+        void Ignore(bool on)
+        {
+            if (mine == null || theirs == null) return;
+            foreach (Collider a in mine)
+                if (a != null)
+                    foreach (Collider b in theirs)
+                        if (b != null && !b.isTrigger) Physics.IgnoreCollision(a, b, on);
+            if (!on) { mine = null; theirs = null; }
+        }
+
+        // the player's own colliders, both hands and what they hold: refreshed at most every half second
+        static Collider[] cached;
+        static float cachedAt = -1f;
+        static Collider[] PlayerColliders(Player p)
+        {
+            if (cached != null && Time.unscaledTime - cachedAt < 0.5f) return cached;
+            var all = new HashSet<Collider>();
+            if (p != null)
+            {
+                foreach (Collider c in p.transform.GetComponentsInChildren<Collider>(true)) all.Add(c);
+                foreach (InteractionHand h in new[] { p.LeftInteractionHand, p.RightInteractionHand })
+                    if (h != null) foreach (Collider c in h.transform.GetComponentsInChildren<Collider>(true)) all.Add(c);
+            }
+            all.Remove(null);
+            cached = new Collider[all.Count];
+            all.CopyTo(cached);
+            cachedAt = Time.unscaledTime;
+            return cached;
+        }
 
         void OnCollisionEnter(Collision c)
         {
             if (!enabled || hit != null || c == null || c.collider == null) return;
             if (Time.time - since < HitGraceTime) return;
             if (player != null && c.collider.transform.IsChildOf(player)) return;
-            Rigidbody mine = GetComponent<Rigidbody>();
-            float taken = mine != null && mine.mass > 0f ? c.impulse.magnitude / mine.mass : c.relativeVelocity.magnitude;
+            if (c.collider.GetComponentInParent<InteractionHand>() != null) return;
+            Rigidbody body = GetComponent<Rigidbody>();
+            float taken = body != null && body.mass > 0f ? c.impulse.magnitude / body.mass : c.relativeVelocity.magnitude;
             if (taken < HitSpeedMin) return;
             hit = c.collider.name;
         }

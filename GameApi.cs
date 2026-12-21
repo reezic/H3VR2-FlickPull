@@ -224,31 +224,43 @@ namespace FlickPull
 
         public static bool CanTryDistantGrab => tryDistantGrab != null;
 
-        // MultiGrabInstance.Create(profile, List<Throwable> items, hand, bool): the game's bundle of a stack, made
-        // here with the hand, from what the hand holds (the stack's own items, or the one item) and the new one.
-        static MethodInfo createStack;
+        // Adding an item to what a hand holds, the game's way: a held stack (a MultiGrabInstance) takes it with
+        // AddChild(item, true); a single held item and the new one become a stack in the hand with
+        // MultiGrabInstance.Create(profile, items, hand, false).
+        static Type stackType;
+        static MethodInfo createStack, addChild;
         static bool stackLooked;
-        public static Component JoinStack(Component held, Component add, InteractionHand hand, out string how)
+        public static string JoinStack(Interactable held, Component add, InteractionHand hand)
         {
             if (!stackLooked)
             {
                 stackLooked = true;
-                Type mgi = gameTypes?.FirstOrDefault(t => t.Name == "MultiGrabInstance");
-                createStack = mgi?.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
-                    .FirstOrDefault(m => m.Name == "Create" && m.GetParameters().Length == 4);
-                FlickPullPlugin.Log.LogInfo("stack: MultiGrabInstance " + (mgi != null ? Members(mgi, null) : "not found"));
+                stackType = gameTypes?.FirstOrDefault(t => t.Name == "MultiGrabInstance");
+                var statics = stackType?.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                createStack = statics?.FirstOrDefault(m => m.Name == "Create" && m.GetParameters().Length == 4);
+                addChild = stackType?.GetMethods(Inst).FirstOrDefault(m => m.Name == "AddChild" && m.GetParameters().Length == 2);
+                if (createStack == null || addChild == null)
+                    FlickPullPlugin.Log.LogInfo("stack: MultiGrabInstance " + (stackType != null ? Members(stackType, null) : "not found"));
             }
-            if (createStack == null) { how = "no MultiGrabInstance.Create"; return null; }
+            // a held stack: the MultiGrabInstance on the held object (or above it)
+            Component instance = null;
+            if (stackType != null)
+                for (Transform t = held.transform; t != null && instance == null; t = t.parent)
+                    instance = t.GetComponent(stackType);
+            if (instance != null)
+            {
+                if (addChild == null) return "the hand holds a stack, no AddChild";
+                addChild.Invoke(instance, new object[] { add, true });
+                return "AddChild to the held stack";
+            }
+            Component one = held.throwable;
+            if (one == null) return "the hand holds something that is not a stack item";
+            if (createStack == null) return "no MultiGrabInstance.Create";
             var list = (System.Collections.IList)Activator.CreateInstance(createStack.GetParameters()[1].ParameterType);
-            // a held stack: its items (the instance keeps them); a single held item: itself
-            object instance = Get(held, "selfMultiGrab");
-            if (instance != null && Get(instance, "children") is System.Collections.IEnumerable kids)
-                foreach (object k in kids) if (k != null && !list.Contains(k)) list.Add(k);
-            if (list.Count == 0) list.Add(held);
-            if (!list.Contains(add)) list.Add(add);
-            object made = createStack.Invoke(null, new object[] { Get(held, "multiGrabProfile"), list, hand, false });
-            how = $"MultiGrabInstance.Create with the hand, {list.Count} items";
-            return made as Component;
+            list.Add(one);
+            list.Add(add);
+            createStack.Invoke(null, new object[] { Get(one, "multiGrabProfile"), list, hand, false });
+            return "MultiGrabInstance.Create with the hand, 2 items";
         }
 
         // a game method or property by name, no arguments: null if it is missing or throws (cached per type)
