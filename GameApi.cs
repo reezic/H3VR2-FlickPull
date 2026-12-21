@@ -224,6 +224,69 @@ namespace FlickPull
 
         public static bool CanTryDistantGrab => tryDistantGrab != null;
 
+        // MultiGrabInstance.Create(profile, List<Throwable> items, hand, bool): the game's bundle of a stack, made
+        // with no hand. The item itself goes first, then the game's candidates. Gives back the bundle's own
+        // Throwable (what flies and is caught) and the instance (to break it up again).
+        static Type stackType;
+        static MethodInfo createStack, dissolve;
+        static bool stackLooked;
+        public static Component MakeStack(Component throwable, System.Collections.IList candidates, out Component instance, out string how)
+        {
+            instance = null;
+            if (!stackLooked)
+            {
+                stackLooked = true;
+                stackType = gameTypes?.FirstOrDefault(t => t.Name == "MultiGrabInstance");
+                createStack = stackType?.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+                    .FirstOrDefault(m => m.Name == "Create" && m.GetParameters().Length == 4);
+                dissolve = stackType?.GetMethod("Dissolve", Inst, null, Type.EmptyTypes, null);
+                if (createStack == null || dissolve == null)
+                    FlickPullPlugin.Log.LogInfo("stack: MultiGrabInstance " + (stackType != null ? Members(stackType, null) : "not found"));
+            }
+            if (createStack == null) { how = "no way to bundle"; return null; }
+            var list = (System.Collections.IList)Activator.CreateInstance(createStack.GetParameters()[1].ParameterType);
+            list.Add(throwable);
+            foreach (object c in candidates) if (c != null && !list.Contains(c)) list.Add(c);
+            object made = createStack.Invoke(null, new object[] { Get(throwable, "multiGrabProfile"), list, null, false });
+            how = $"MultiGrabInstance.Create with {list.Count} items";
+            if (made == null) made = Get(throwable, "parentMultiGrab");
+            if (!(made is Component mc) || mc == null) { how += ", gave nothing"; return null; }
+            instance = mc;
+            Type tt = throwable.GetType();
+            for (Transform t = mc.transform; t != null; t = t.parent)
+                foreach (Component c in t.GetComponents<Component>())
+                    if (c != null && c.GetType() == tt && !ReferenceEquals(c, throwable)) return c;
+            return mc;
+        }
+
+        // MultiGrabInstance.Dissolve(): the game breaks the bundle up and each round goes on with the bundle's motion
+        public static void Dissolve(Component instance)
+        {
+            if (instance == null || dissolve == null) return;
+            try { dissolve.Invoke(instance, null); }
+            catch (Exception e)
+            {
+                var inner = e is TargetInvocationException t && t.InnerException != null ? t.InnerException : e;
+                FlickPullPlugin.Log.LogInfo($"stack: breaking up the bundle failed ({inner.GetType().Name}: {inner.Message})");
+            }
+        }
+
+        // a game method or property by name, no arguments: null if it is missing or throws (cached per type)
+        static readonly Dictionary<string, MethodInfo> calls = new Dictionary<string, MethodInfo>();
+        public static object Call(object o, string name)
+        {
+            if (o == null) return null;
+            string key = o.GetType().FullName + "." + name;
+            if (!calls.TryGetValue(key, out MethodInfo m))
+            {
+                m = o.GetType().GetMethod(name, Any, null, Type.EmptyTypes, null)
+                    ?? o.GetType().GetProperty(name, Any)?.GetGetMethod(true);
+                calls[key] = m;
+            }
+            if (m == null) return null;
+            try { return m.Invoke(o, null); } catch (Exception) { return null; }
+        }
+
         // ---------------------------------------------------------------------------------------------------------
         // the game's members that mention distance grabs, for the report when something is missing
 

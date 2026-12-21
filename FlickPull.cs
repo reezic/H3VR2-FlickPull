@@ -66,7 +66,11 @@ namespace FlickPull
             // the flight
             public Vector3 flick;                 // the hand's velocity at the flick, which shapes the flight
             public float launchedAt, flightTime, takeOutAt;
-            public Vector3 gravity, bend;
+            public Vector3 gravity, bend;         // the flight's gravity, and the bend that curves its swing back
+            public float guide;                   // Flight Guidance at launch
+            public bool blocked;                  // the item hit something: no more steering
+            public Component bundle;              // a stack flying as one (the game's MultiGrabInstance), broken up if not caught
+            public FlightContact contact;         // notes that hit; switched off when the pull ends
             public bool caught, reportedMiss;
             public float lastCatchDist, catchCheckAt;
 
@@ -90,6 +94,10 @@ namespace FlickPull
 
             public void Release()
             {
+                if (contact != null) contact.End();
+                if (bundle != null && phase == Phase.Pulling && (target == null || !target.IsBeingHeld)) GameApi.Dissolve(bundle);
+                bundle = null;
+                contact = null; blocked = false;
                 IgnoreStorage(false);
                 storageColliders = null;
                 phase = Phase.Idle;
@@ -211,7 +219,9 @@ namespace FlickPull
                 if (h.phase == Phase.Pulling && h.target != null)
                 {
                     var held = h.hand.HoldingInteractable;
+                    bool inStack = h.target.throwable != null && GameApi.Call(h.target.throwable, "IsMultiGrabChild") is bool st && st;
                     FlickPullPlugin.Log.LogInfo(held == h.target ? $"{h.side} hand caught {h.target.name}"
+                        : inStack ? $"{h.side} hand caught {h.target.name} in a stack ({(held != null ? held.name : "?")})"
                         : $"{h.side} hand grabbed {(held != null ? held.name : "something")} instead of {h.target.name} (hover held: {h.hoverHeld})");
                 }
                 else if (h.phase != Phase.Idle && h.target != null)
@@ -309,7 +319,7 @@ namespace FlickPull
                         HideFeedback(h);
                         if (h.stored != null) StartTakeOut(h);
                         else if (h.snap) Snap(h);
-                        else Launch(h);
+                        else { if (FlickPullPlugin.PullStacks.Value) GatherStack(h); Launch(h); }
                     }
                     break;
                 }

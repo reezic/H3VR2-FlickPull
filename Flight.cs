@@ -3,6 +3,7 @@
 // the item's drag cancelled while it flies), the catch, and the game's own way for items that cannot fly.
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Footlong;
 using UnityEngine;
@@ -13,8 +14,10 @@ namespace FlickPull
     {
         const float MaxLaunchSpeed = 25f;
         const float MaxSwing = 7f;              // m/s of flick-shaped sideways or upward launch
-        const float SteerRate = 8.1f;           // 1/s: about 15% of the way to the planned velocity per 50 Hz step
+        const float MaxSteerRate = 10f;         // 1/s of correction toward the hand at full guidance (Locked)
         const float SteerCutoff = 0.05f;        // the last part of the flight is not steered
+        // Flight Guidance (0 = free throw, 1 = locked on the arc): see Launch and Steer
+        static float Guidance => Mathf.Clamp01(FlickPullPlugin.FlightGuidance.Value);
 
         // flick thresholds per sensitivity: hand speed toward the player (m/s), wrist pitch speed (rad/s)
         static readonly float[] FlickSpeed = { 1.5f, 1.0f, 0.7f };
@@ -91,9 +94,10 @@ namespace FlickPull
             float dist = Vector3.Distance(from, to);
             Vector3 line = dist > 1e-3f ? (to - from) / dist : Vector3.up;
 
-            // the flick shapes the flight: the part of the hand's motion straight back toward you makes it
-            // quicker and more direct, the rest (up, or to the side) sends it out that way first, in an arc
-            // that still ends in your hand
+            // a throw: launched once on an arc that ends in your hand, then real physics (gravity, drag, collisions)
+            // with a light correction toward the hand (Steer). The flick shapes it: the part of the hand's motion
+            // straight back toward you makes it quicker, the rest (up, or to the side) sends it out that way a little
+            // first, and the correction brings it round.
             Vector3 flick = h.flick;
             float back = Mathf.Max(0f, Vector3.Dot(flick, line));
             Vector3 across = flick - Vector3.Dot(flick, line) * line;
@@ -101,10 +105,19 @@ namespace FlickPull
             h.flightTime = Mathf.Max(0.35f, t);
             Vector3 swing = Vector3.ClampMagnitude(across * Mathf.Clamp(dist * 0.35f, 0.4f, 2f), MaxSwing);
 
+            // Flight Guidance blends a set arc and a free throw. The launch takes part of the flick's swing (35% when
+            // free, all of it when locked); a share of that (the guidance) is curved back by a steady bend, so the
+            // flight sweeps out and comes round on a set curve; the rest is only nudged back by the correction in
+            // Steer (none when free, strong when locked). Locked is the old fixed arc: always reaches the hand.
+            float guide = Guidance;
+            h.guide = guide;
+            float keep = Mathf.Lerp(0.35f, 1f, guide);
             h.gravity = b.useGravity ? Physics.gravity : Vector3.zero;
-            h.bend = -2f * swing / h.flightTime;   // undoes the swing exactly by the end of the flight
+            h.bend = -2f * swing * guide / h.flightTime;
+            h.blocked = false;
             b.WakeUp();
-            b.linearVelocity = Ballistic(from, to, h.flightTime, h.gravity + h.bend);
+            b.linearVelocity = Ballistic(from, to, h.flightTime, h.gravity + h.bend) + swing * (keep - guide);
+            swing *= keep;
             b.angularVelocity *= 0.1f;
             h.launchedAt = Time.time;
             h.phase = Phase.Pulling;
@@ -112,6 +125,9 @@ namespace FlickPull
             h.reportedMiss = false;
             h.lastCatchDist = float.MaxValue;
             if (h.colliders == null) h.colliders = b.GetComponentsInChildren<Collider>();
+            h.contact = b.gameObject.GetComponent<FlightContact>();
+            if (h.contact == null) h.contact = b.gameObject.AddComponent<FlightContact>();
+            h.contact.Begin(h.hand, h.target.name);
             Haptic(h.side, 0.6f, 0.06f);
             if (FlickPullPlugin.Sound.Value) GameSound.PullSound(h.hand);
             FlickPullPlugin.Log.LogInfo($"{h.side} hand pulls {h.target.name} from {dist:F1} m ({h.flightTime:F2} s, swing {swing.magnitude:F1} m/s)");
@@ -123,22 +139,34 @@ namespace FlickPull
             return Vector3.ClampMagnitude(v, MaxLaunchSpeed);
         }
 
-        // every physics step of a flight: cancel the item's drag (so the arc lands where planned), apply the bend of
-        // the flick-shaped arc, and steer toward the hand as it moves, by an amount per second, not per step
+        // every physics step of a flight: the bend of the set curve and a correction toward where the hand is now,
+        // both as strong as Flight Guidance says, until the item hits something (a wall, a shelf, another item) or
+        // the flight time is up; then it is left to physics. Locked ignores hits and cancels drag (the old arc).
         void Steer(Hand h)
         {
             if (h.phase != Phase.Pulling || h.body == null || h.hand == null || h.caught) return;
+            if (h.blocked) return;
+            bool locked = h.guide >= 0.999f;
+            if (!locked && h.contact != null && h.contact.hit != null)
+            {
+                h.blocked = true;
+                FlickPullPlugin.Log.LogInfo($"{h.side} hand: {h.target.name} hit {h.contact.hit} and stopped");
+                if (h.bundle != null) { GameApi.Dissolve(h.bundle); h.bundle = null; }
+                return;
+            }
             float dt = Time.fixedDeltaTime;
             float remaining = h.flightTime - (Time.time - h.launchedAt);
             if (remaining < -0.2f) return;
             Rigidbody b = h.body;
-            Vector3 v = b.linearVelocity * (1f + b.linearDamping * dt);
+            Vector3 v = b.linearVelocity;
+            if (locked) v *= 1f + b.linearDamping * dt;
             if (remaining > 0f) v += h.bend * dt;
-            if (remaining >= SteerCutoff)
+            float rate = MaxSteerRate * h.guide;
+            if (remaining >= SteerCutoff && rate > 0f)
             {
                 Vector3 to = h.hand.transform.position + Vector3.up * 0.05f;
                 Vector3 want = Ballistic(b.worldCenterOfMass, to, remaining, h.gravity + h.bend);
-                v = Vector3.Lerp(v, want, 1f - Mathf.Exp(-SteerRate * dt));
+                v = Vector3.Lerp(v, want, 1f - Mathf.Exp(-rate * dt));
             }
             b.linearVelocity = v;
         }
@@ -369,5 +397,86 @@ namespace FlickPull
                 Trace(h, $"its {h.colliders.Length} collider(s) ignore the storage's {h.storageColliders.Length} for the flight");
             return true;
         }
+    }
+
+    // Put on a pulled item for its flight: notes the first real hit (not the player's body, not a light touch, not in
+    // the first moment while it leaves what it lay on). Flick Pull stops steering then. The item you pull still
+    // bounces off your palm (tricks); the rest of a stack (passThrough) passes through the player and the hands
+    // instead, so a round does not bounce away before it joins the stack, and the palm is no hit for it. Undone
+    // when the pull ends.
+    public sealed class FlightContact : MonoBehaviour
+    {
+        public string hit;
+        float since;
+        Transform player;
+        Collider[] mine, theirs;
+
+        bool passThrough;
+
+        public void Begin(InteractionHand hand, string item, bool passThrough = false)
+        {
+            this.passThrough = passThrough;
+            hit = null;
+            since = Time.time;
+            enabled = true;
+            Player p = null;
+            try { p = Singleton<Player>.I; } catch (Exception) { }
+            player = p != null ? p.transform : hand != null ? hand.transform.root : null;
+            Ignore(false);
+            if (passThrough)
+            {
+                mine = GetComponentsInChildren<Collider>();
+                theirs = PlayerColliders(p);
+                Ignore(true);
+            }
+        }
+
+        public void End() { Ignore(false); hit = null; enabled = false; }
+
+        void OnDestroy() => Ignore(false);
+
+        void Ignore(bool on)
+        {
+            if (mine == null || theirs == null) return;
+            foreach (Collider a in mine)
+                if (a != null)
+                    foreach (Collider b in theirs)
+                        if (b != null && !b.isTrigger) Physics.IgnoreCollision(a, b, on);
+            if (!on) { mine = null; theirs = null; }
+        }
+
+        // the player's own colliders, both hands and what they hold: refreshed at most every half second
+        static Collider[] cached;
+        static float cachedAt = -1f;
+        static Collider[] PlayerColliders(Player p)
+        {
+            if (cached != null && Time.unscaledTime - cachedAt < 0.5f) return cached;
+            var all = new HashSet<Collider>();
+            if (p != null)
+            {
+                foreach (Collider c in p.transform.GetComponentsInChildren<Collider>(true)) all.Add(c);
+                foreach (InteractionHand h in new[] { p.LeftInteractionHand, p.RightInteractionHand })
+                    if (h != null) foreach (Collider c in h.transform.GetComponentsInChildren<Collider>(true)) all.Add(c);
+            }
+            all.Remove(null);
+            cached = new Collider[all.Count];
+            all.CopyTo(cached);
+            cachedAt = Time.unscaledTime;
+            return cached;
+        }
+
+        void OnCollisionEnter(Collision c)
+        {
+            if (!enabled || hit != null || c == null || c.collider == null) return;
+            if (Time.time - since < HitGraceTime) return;
+            if (player != null && c.collider.transform.IsChildOf(player)) return;
+            if (passThrough && c.collider.GetComponentInParent<InteractionHand>() != null) return;
+            Rigidbody body = GetComponent<Rigidbody>();
+            float taken = body != null && body.mass > 0f ? c.impulse.magnitude / body.mass : c.relativeVelocity.magnitude;
+            if (taken < HitSpeedMin) return;
+            hit = c.collider.name;
+        }
+
+        const float HitGraceTime = 0.1f, HitSpeedMin = 0.8f;
     }
 }

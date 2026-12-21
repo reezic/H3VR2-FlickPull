@@ -17,6 +17,9 @@ namespace FlickPull
         static readonly string[] SensitivityLabels = { "Low", "Medium", "High" };
         static readonly float[] LockTimes = { 0.05f, 0.1f, 0.15f, 0.2f, 0.3f };
         static readonly string[] LockTimeLabels = { "0.05 s", "0.1 s", "0.15 s", "0.2 s", "0.3 s" };
+        // left = locked arc, right = free throw, as on the slider
+        static readonly float[] Guidances = { 1f, 0.7f, 0.4f, 0.2f, 0f };
+        static readonly string[] GuidanceLabels = { "Locked", "Firm", "Guided", "Loose", "Free" };
         static readonly float[] MinDistances = { 0.15f, 0.25f, 0.35f, 0.45f, 0.6f };
         static readonly string[] MinDistanceLabels = { "0.15 m", "0.25 m", "0.35 m", "0.45 m", "0.6 m" };
         const float DisabledAlpha = 0.35f;
@@ -77,9 +80,21 @@ namespace FlickPull
                 if (!Mathf.Approximately(FlickPullPlugin.MinDistance.Value, v)) FlickPullPlugin.MinDistance.Value = v;
             });
 
+            var guidance = c.PortAddRow(Key, c.PortFixedSliderPrefab);
+            guidance.SetOptions("Flight Guidance", GuidanceLabels, () => Nearest(Guidances, FlickPullPlugin.FlightGuidance.Value));
+            guidance.OnChange.AddListener(i =>
+            {
+                float v = Guidances[Mathf.Clamp(i, 0, Guidances.Length - 1)];
+                if (!Mathf.Approximately(FlickPullPlugin.FlightGuidance.Value, v)) FlickPullPlugin.FlightGuidance.Value = v;
+            });
+
             var autoCatch = c.PortAddRow(Key, c.PortTogglePrefab);
             autoCatch.SetValues("Auto-Catch", "Off", "On", () => FlickPullPlugin.AutoCatch.Value ? 1f : 0f);
             autoCatch.OnChange.AddListener(v => { if (FlickPullPlugin.AutoCatch.Value != v) FlickPullPlugin.AutoCatch.Value = v; });
+
+            var stacks = c.PortAddRow(Key, c.PortTogglePrefab);
+            stacks.SetValues("Pull Stacks", "Off", "On", () => FlickPullPlugin.PullStacks.Value ? 1f : 0f);
+            stacks.OnChange.AddListener(v => { if (FlickPullPlugin.PullStacks.Value != v) FlickPullPlugin.PullStacks.Value = v; });
 
             var beam = c.PortAddRow(Key, c.PortTogglePrefab);
             beam.SetValues("Show Beam", "Off", "On", () => FlickPullPlugin.ShowBeam.Value ? 1f : 0f);
@@ -96,7 +111,9 @@ namespace FlickPull
             dependents.Add(sens);
             dependents.Add(lockTime);
             dependents.Add(minDistance);
+            dependents.Add(guidance);
             dependents.Add(autoCatch);
+            dependents.Add(stacks);
             dependents.Add(beam);
             dependents.Add(highlight);
             dependents.Add(sound);
