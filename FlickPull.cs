@@ -44,6 +44,8 @@ namespace FlickPull
             public Storable stored;               // in a storage: taken out on the flick
             public GridStorage grid;              // that storage
             public Vector3 slot;                  // where it is stored
+            public Collider[] storageColliders;   // the storage it came out of, kept from catching it again in flight
+            public Collider[] ignoring;           // the item's colliders that ignore storageColliders right now
             public Storable takenFrom;            // Debug Log: the item taken out for this pull, watched for the trace
             public bool retaken;                  // it went back into storage once and was taken to the hand
             public bool snap;                     // the game allows it but it cannot fly (frozen): it goes straight to the hand
@@ -70,8 +72,25 @@ namespace FlickPull
             // feedback
             public LineRenderer beam;
 
+            // A storage takes a loose item back when the item is inside its box (the InVentO machine's item starts
+            // its flight in there). For the flight only, the item and that storage's colliders ignore each other.
+            public void IgnoreStorage(bool on)
+            {
+                Collider[] mine = on ? colliders : ignoring;
+                if (storageColliders == null || mine == null) return;
+                foreach (Collider a in mine)
+                {
+                    if (a == null) continue;
+                    foreach (Collider b in storageColliders)
+                        if (b != null) Physics.IgnoreCollision(a, b, on);
+                }
+                ignoring = on ? mine : null;
+            }
+
             public void Release()
             {
+                IgnoreStorage(false);
+                storageColliders = null;
                 phase = Phase.Idle;
                 target = null; body = null; colliders = null; stored = null; grid = null; snap = false;
                 takenFrom = null; retaken = false;
