@@ -46,6 +46,7 @@ namespace FlickPull
             public Vector3 slot;                  // where it is stored
             public Collider[] storageColliders;   // the storage it came out of, kept from catching it again in flight
             public Collider[] ignoring;           // the item's colliders that ignore storageColliders right now
+            public bool hoverHeld;                // the game hand's hover mask is set to nothing (HoldHover)
             public Storable takenFrom;            // Debug Log: the item taken out for this pull, watched for the trace
             public bool retaken;                  // it went back into storage once and was taken to the hand
             public bool snap;                     // the game allows it but it cannot fly (frozen): it goes straight to the hand
@@ -143,6 +144,8 @@ namespace FlickPull
 
         void ResetAll()
         {
+            foreach (Hand h in new[] { left, right })
+                if (h.hoverHeld) { GameApi.HoldHover(h.hand, false); h.hoverHeld = false; }
             left.Release(); right.Release();
             left.hasLast = right.hasLast = false;
             HideFeedback(left); HideFeedback(right);
@@ -169,6 +172,26 @@ namespace FlickPull
             right.hand = player.RightInteractionHand;
             StepHand(left);
             StepHand(right);
+            HoldHover(left);
+            HoldHover(right);
+        }
+
+        // While a hand is locked on or pulling, with grip held, the game's own hand must not pick up what it passes
+        // through (a vest or belt slot during the flick): its hover mask is set to nothing until the pull is over
+        // and grip is let go (or the hand holds something), then put back as it was.
+        void HoldHover(Hand h)
+        {
+            if (h.hand == null) return;
+            bool busy = h.phase != Phase.Idle;
+            bool keep = busy || (h.hoverHeld && !h.hand.IsHoldingSomething && GripHeld(h));
+            if (keep == h.hoverHeld) return;
+            h.hoverHeld = GameApi.HoldHover(h.hand, keep) && keep;
+        }
+
+        static bool GripHeld(Hand h)
+        {
+            var input = Singleton<Footlong.Input>.I;
+            return input != null && input.GetButton(Footlong.Input.XRKeyCode.Grip, h.side);
         }
 
         // the game's own distance-grab range: Flick Pull never reaches farther than the game's grab
@@ -190,7 +213,12 @@ namespace FlickPull
                 {
                     var held = h.hand.HoldingInteractable;
                     FlickPullPlugin.Log.LogInfo(held == h.target ? $"{h.side} hand caught {h.target.name}"
-                        : $"{h.side} hand caught {h.target.name} (holding {(held != null ? held.name : "something")})");
+                        : $"{h.side} hand grabbed {(held != null ? held.name : "something")} instead of {h.target.name} (hover held: {h.hoverHeld})");
+                }
+                else if (h.phase != Phase.Idle && h.target != null)
+                {
+                    var held = h.hand.HoldingInteractable;
+                    FlickPullPlugin.Log.LogInfo($"{h.side} hand grabbed {(held != null ? held.name : "something")} while locked on {h.target.name} (hover held: {h.hoverHeld})");
                 }
                 h.Release();
                 HideFeedback(h);
