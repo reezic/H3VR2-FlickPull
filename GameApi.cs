@@ -224,60 +224,51 @@ namespace FlickPull
 
         public static bool CanTryDistantGrab => tryDistantGrab != null;
 
-        // Adding an item to what a hand holds, the game's way: a held stack (a MultiGrabInstance) takes it with
-        // AddChild(item, true); a single held item and the new one become a stack in the hand with
-        // MultiGrabInstance.Create(profile, items, hand, false).
+        // MultiGrabInstance.Create(profile, List<Throwable> items, hand, bool): the game's bundle of a stack, made
+        // with no hand. The item itself goes first, then the game's candidates. Gives back the bundle's own
+        // Throwable (what flies and is caught) and the instance (to break it up again).
         static Type stackType;
-        static MethodInfo createStack, addChild;
-        static bool stackLooked, createEase, addEase;
-
-        // the bool a stack method takes: by its name, true when it asks for the smooth pickup (ease / animate /
-        // smooth), false when it asks to skip it (instant / snap / immediate); otherwise the given default
-        static bool EaseFlag(MethodInfo m, bool fallback)
+        static MethodInfo createStack, dissolve;
+        static bool stackLooked;
+        public static Component MakeStack(Component throwable, System.Collections.IList candidates, out Component instance, out string how)
         {
-            var p = m?.GetParameters().LastOrDefault(x => x.ParameterType == typeof(bool));
-            string n = p?.Name?.ToLowerInvariant() ?? "";
-            if (n.Contains("instant") || n.Contains("snap") || n.Contains("immediate") || n.Contains("skip")) return false;
-            if (n.Contains("ease") || n.Contains("anim") || n.Contains("smooth") || n.Contains("lerp")) return true;
-            return fallback;
-        }
-
-        static string Params(MethodInfo m) => m == null ? "missing" : string.Join(", ", m.GetParameters().Select(p => p.ParameterType.Name + " " + p.Name));
-
-        public static string JoinStack(Interactable held, IList<Component> adds, InteractionHand hand)
-        {
+            instance = null;
             if (!stackLooked)
             {
                 stackLooked = true;
                 stackType = gameTypes?.FirstOrDefault(t => t.Name == "MultiGrabInstance");
-                var statics = stackType?.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-                createStack = statics?.FirstOrDefault(m => m.Name == "Create" && m.GetParameters().Length == 4);
-                addChild = stackType?.GetMethods(Inst).FirstOrDefault(m => m.Name == "AddChild" && m.GetParameters().Length == 2);
-                if (createStack == null || addChild == null)
+                createStack = stackType?.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+                    .FirstOrDefault(m => m.Name == "Create" && m.GetParameters().Length == 4);
+                dissolve = stackType?.GetMethod("Dissolve", Inst, null, Type.EmptyTypes, null);
+                if (createStack == null || dissolve == null)
                     FlickPullPlugin.Log.LogInfo("stack: MultiGrabInstance " + (stackType != null ? Members(stackType, null) : "not found"));
-                createEase = EaseFlag(createStack, true);
-                addEase = EaseFlag(addChild, true);
-                FlickPullPlugin.Log.LogInfo($"stack: Create({Params(createStack)}) -> {createEase}, AddChild({Params(addChild)}) -> {addEase}");
             }
-            // a held stack: the MultiGrabInstance on the held object (or above it)
-            Component instance = null;
-            if (stackType != null)
-                for (Transform t = held.transform; t != null && instance == null; t = t.parent)
-                    instance = t.GetComponent(stackType);
-            if (instance != null)
-            {
-                if (addChild == null) return "the hand holds a stack, no AddChild";
-                foreach (Component add in adds) addChild.Invoke(instance, new object[] { add, addEase });
-                return $"AddChild to the held stack x{adds.Count}";
-            }
-            Component one = held.throwable;
-            if (one == null) return "the hand holds something that is not a stack item";
-            if (createStack == null) return "no MultiGrabInstance.Create";
+            if (createStack == null) { how = "no way to bundle"; return null; }
             var list = (System.Collections.IList)Activator.CreateInstance(createStack.GetParameters()[1].ParameterType);
-            list.Add(one);
-            foreach (Component add in adds) if (!list.Contains(add)) list.Add(add);
-            createStack.Invoke(null, new object[] { Get(one, "multiGrabProfile"), list, hand, createEase });
-            return $"MultiGrabInstance.Create with the hand, {list.Count} items";
+            list.Add(throwable);
+            foreach (object c in candidates) if (c != null && !list.Contains(c)) list.Add(c);
+            object made = createStack.Invoke(null, new object[] { Get(throwable, "multiGrabProfile"), list, null, false });
+            how = $"MultiGrabInstance.Create with {list.Count} items";
+            if (made == null) made = Get(throwable, "parentMultiGrab");
+            if (!(made is Component mc) || mc == null) { how += ", gave nothing"; return null; }
+            instance = mc;
+            Type tt = throwable.GetType();
+            for (Transform t = mc.transform; t != null; t = t.parent)
+                foreach (Component c in t.GetComponents<Component>())
+                    if (c != null && c.GetType() == tt && !ReferenceEquals(c, throwable)) return c;
+            return mc;
+        }
+
+        // MultiGrabInstance.Dissolve(): the game breaks the bundle up and each round goes on with the bundle's motion
+        public static void Dissolve(Component instance)
+        {
+            if (instance == null || dissolve == null) return;
+            try { dissolve.Invoke(instance, null); }
+            catch (Exception e)
+            {
+                var inner = e is TargetInvocationException t && t.InnerException != null ? t.InnerException : e;
+                FlickPullPlugin.Log.LogInfo($"stack: breaking up the bundle failed ({inner.GetType().Name}: {inner.Message})");
+            }
         }
 
         // a game method or property by name, no arguments: null if it is missing or throws (cached per type)

@@ -139,6 +139,7 @@ namespace FlickPull
             {
                 h.blocked = true;
                 FlickPullPlugin.Log.LogInfo($"{h.side} hand: {h.target.name} hit {h.contact.hit} and stopped");
+                if (h.bundle != null) { GameApi.Dissolve(h.bundle); h.bundle = null; }
                 return;
             }
             float remaining = h.flightTime - (Time.time - h.launchedAt);

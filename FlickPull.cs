@@ -68,6 +68,7 @@ namespace FlickPull
             public float launchedAt, flightTime, takeOutAt;
             public Vector3 gravity;
             public bool blocked;                  // the item hit something: no more steering
+            public Component bundle;              // a stack flying as one (the game's MultiGrabInstance), broken up if not caught
             public FlightContact contact;         // notes that hit; switched off when the pull ends
             public bool caught, reportedMiss;
             public float lastCatchDist, catchCheckAt;
@@ -93,6 +94,8 @@ namespace FlickPull
             public void Release()
             {
                 if (contact != null) contact.End();
+                if (bundle != null && phase == Phase.Pulling && (target == null || !target.IsBeingHeld)) GameApi.Dissolve(bundle);
+                bundle = null;
                 contact = null; blocked = false;
                 IgnoreStorage(false);
                 storageColliders = null;
@@ -142,13 +145,12 @@ namespace FlickPull
 
         void FixedUpdate()
         {
-            try { Steer(left); Steer(right); SteerStack(); }
+            try { Steer(left); Steer(right); }
             catch (Exception e) { Report(e, "FixedUpdate"); left.Release(); right.Release(); }
         }
 
         void ResetAll()
         {
-            DropStack();
             foreach (Hand h in new[] { left, right })
                 if (h.hoverHeld) { GameApi.HoldHover(h.hand, false); h.hoverHeld = false; }
             left.Release(); right.Release();
@@ -177,7 +179,6 @@ namespace FlickPull
             right.hand = player.RightInteractionHand;
             StepHand(left);
             StepHand(right);
-            StepStack();
             HoldHover(left);
             HoldHover(right);
         }
@@ -317,7 +318,7 @@ namespace FlickPull
                         HideFeedback(h);
                         if (h.stored != null) StartTakeOut(h);
                         else if (h.snap) Snap(h);
-                        else { Launch(h); if (FlickPullPlugin.PullStacks.Value) LaunchStack(h); }
+                        else { if (FlickPullPlugin.PullStacks.Value) GatherStack(h); Launch(h); }
                     }
                     break;
                 }
