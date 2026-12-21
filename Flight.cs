@@ -14,9 +14,10 @@ namespace FlickPull
     {
         const float MaxLaunchSpeed = 25f;
         const float MaxSwing = 7f;              // m/s of flick-shaped sideways or upward launch
-        const float SteerRate = 5f;             // 1/s: a light correction, about 10% of the way to the planned velocity per 50 Hz step
+        const float MaxSteerRate = 10f;         // 1/s of correction toward the hand at full guidance (Locked)
         const float SteerCutoff = 0.05f;        // the last part of the flight is not steered
-        const float SwingKeep = 0.35f;          // how much of the flick's sideways or upward motion the launch takes
+        // Flight Guidance (0 = free throw, 1 = locked on the arc): see Launch and Steer
+        static float Guidance => Mathf.Clamp01(FlickPullPlugin.FlightGuidance.Value);
 
         // flick thresholds per sensitivity: hand speed toward the player (m/s), wrist pitch speed (rad/s)
         static readonly float[] FlickSpeed = { 1.5f, 1.0f, 0.7f };
@@ -102,12 +103,21 @@ namespace FlickPull
             Vector3 across = flick - Vector3.Dot(flick, line) * line;
             float t = Mathf.Clamp(0.4f + dist * 0.05f, 0.45f, 1.0f) / (1f + 0.15f * back);
             h.flightTime = Mathf.Max(0.35f, t);
-            Vector3 swing = Vector3.ClampMagnitude(across * Mathf.Clamp(dist * 0.35f, 0.4f, 2f), MaxSwing) * SwingKeep;
+            Vector3 swing = Vector3.ClampMagnitude(across * Mathf.Clamp(dist * 0.35f, 0.4f, 2f), MaxSwing);
 
+            // Flight Guidance blends a set arc and a free throw. The launch takes part of the flick's swing (35% when
+            // free, all of it when locked); a share of that (the guidance) is curved back by a steady bend, so the
+            // flight sweeps out and comes round on a set curve; the rest is only nudged back by the correction in
+            // Steer (none when free, strong when locked). Locked is the old fixed arc: always reaches the hand.
+            float guide = Guidance;
+            h.guide = guide;
+            float keep = Mathf.Lerp(0.35f, 1f, guide);
             h.gravity = b.useGravity ? Physics.gravity : Vector3.zero;
+            h.bend = -2f * swing * guide / h.flightTime;
             h.blocked = false;
             b.WakeUp();
-            b.linearVelocity = Ballistic(from, to, h.flightTime, h.gravity) + swing;
+            b.linearVelocity = Ballistic(from, to, h.flightTime, h.gravity + h.bend) + swing * (keep - guide);
+            swing *= keep;
             b.angularVelocity *= 0.1f;
             h.launchedAt = Time.time;
             h.phase = Phase.Pulling;
@@ -129,25 +139,36 @@ namespace FlickPull
             return Vector3.ClampMagnitude(v, MaxLaunchSpeed);
         }
 
-        // every physics step of a flight: a light correction toward where the hand is now, until the item hits
-        // something (a wall, a shelf, another item) or the flight time is up; after that it is left to physics
+        // every physics step of a flight: the bend of the set curve and a correction toward where the hand is now,
+        // both as strong as Flight Guidance says, until the item hits something (a wall, a shelf, another item) or
+        // the flight time is up; then it is left to physics. Locked ignores hits and cancels drag (the old arc).
         void Steer(Hand h)
         {
             if (h.phase != Phase.Pulling || h.body == null || h.hand == null || h.caught) return;
             if (h.blocked) return;
-            if (h.contact != null && h.contact.hit != null)
+            bool locked = h.guide >= 0.999f;
+            if (!locked && h.contact != null && h.contact.hit != null)
             {
                 h.blocked = true;
                 FlickPullPlugin.Log.LogInfo($"{h.side} hand: {h.target.name} hit {h.contact.hit} and stopped");
                 if (h.bundle != null) { GameApi.Dissolve(h.bundle); h.bundle = null; }
                 return;
             }
+            float dt = Time.fixedDeltaTime;
             float remaining = h.flightTime - (Time.time - h.launchedAt);
-            if (remaining < SteerCutoff) return;
+            if (remaining < -0.2f) return;
             Rigidbody b = h.body;
-            Vector3 to = h.hand.transform.position + Vector3.up * 0.05f;
-            Vector3 want = Ballistic(b.worldCenterOfMass, to, remaining, h.gravity);
-            b.linearVelocity = Vector3.Lerp(b.linearVelocity, want, 1f - Mathf.Exp(-SteerRate * Time.fixedDeltaTime));
+            Vector3 v = b.linearVelocity;
+            if (locked) v *= 1f + b.linearDamping * dt;
+            if (remaining > 0f) v += h.bend * dt;
+            float rate = MaxSteerRate * h.guide;
+            if (remaining >= SteerCutoff && rate > 0f)
+            {
+                Vector3 to = h.hand.transform.position + Vector3.up * 0.05f;
+                Vector3 want = Ballistic(b.worldCenterOfMass, to, remaining, h.gravity + h.bend);
+                v = Vector3.Lerp(v, want, 1f - Mathf.Exp(-rate * dt));
+            }
+            b.linearVelocity = v;
         }
 
         float DistanceToItem(Hand h, Vector3 p)

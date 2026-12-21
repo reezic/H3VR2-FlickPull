@@ -66,7 +66,8 @@ namespace FlickPull
             // the flight
             public Vector3 flick;                 // the hand's velocity at the flick, which shapes the flight
             public float launchedAt, flightTime, takeOutAt;
-            public Vector3 gravity;
+            public Vector3 gravity, bend;         // the flight's gravity, and the bend that curves its swing back
+            public float guide;                   // Flight Guidance at launch
             public bool blocked;                  // the item hit something: no more steering
             public Component bundle;              // a stack flying as one (the game's MultiGrabInstance), broken up if not caught
             public FlightContact contact;         // notes that hit; switched off when the pull ends

@@ -55,6 +55,7 @@ under **Settings** on RETUBED's **Mods** page.
 | Flick Sensitivity | Medium | How small a flick launches the item. High = the smallest flick. |
 | Lock Time | 0.15 s | How long an item must stay locked before a flick pulls it. The beam fades from orange to green meanwhile. In-game: 0.05 to 0.3 s; on the Mods page any value from 0.05 to 0.5 s. |
 | Min Distance | 0.45 m | Items nearer to your hand than this aren't targeted, so you grab them normally. In-game: 0.15 to 0.6 m; on the Mods page any value from 0.1 to 1 m. |
+| Flight Guidance | Guided | How set the flight is. Locked: a fixed arc that always reaches your hand. Free: a real throw that goes where your flick sends it. Guided (default): thrown, then curved back to your hand. On the Mods page any value from 0 (free) to 1 (locked). |
 | Auto-Catch | On | Catch the item automatically if grip is still held when it arrives. |
 | Pull Stacks | On | Nearby items of the same kind, such as loose rounds, come along with the one you pull, the same ones the game's own distance grab would take. |
 | Show Beam | On | The line from your hand to the targeted item. |
