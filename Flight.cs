@@ -249,6 +249,12 @@ namespace FlickPull
                 }
                 if (st != null && st.inStorage != null) { st.inStorage.Remove(st); Trace(h, "after Remove"); }
                 h.takenFrom = st;
+                if (h.grid != null)
+                {
+                    var own = new System.Collections.Generic.List<Collider>(h.grid.GetComponents<Collider>());
+                    if (h.grid.transform.parent != null) own.AddRange(h.grid.transform.parent.GetComponents<Collider>());
+                    h.storageColliders = own.ToArray();
+                }
             }
             catch (Exception e)
             {
@@ -298,6 +304,9 @@ namespace FlickPull
                 Physics.SyncTransforms();
             }
             h.colliders = body.GetComponentsInChildren<Collider>();
+            h.IgnoreStorage(true);
+            if (h.storageColliders != null)
+                Trace(h, $"its {h.colliders.Length} collider(s) ignore the storage's {h.storageColliders.Length} for the flight");
             return true;
         }
     }
