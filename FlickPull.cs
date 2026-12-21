@@ -309,7 +309,7 @@ namespace FlickPull
                         HideFeedback(h);
                         if (h.stored != null) StartTakeOut(h);
                         else if (h.snap) Snap(h);
-                        else Launch(h);
+                        else { if (FlickPullPlugin.PullStacks.Value) GatherStack(h); Launch(h); }
                     }
                     break;
                 }

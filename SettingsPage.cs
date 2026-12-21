@@ -81,6 +81,10 @@ namespace FlickPull
             autoCatch.SetValues("Auto-Catch", "Off", "On", () => FlickPullPlugin.AutoCatch.Value ? 1f : 0f);
             autoCatch.OnChange.AddListener(v => { if (FlickPullPlugin.AutoCatch.Value != v) FlickPullPlugin.AutoCatch.Value = v; });
 
+            var stacks = c.PortAddRow(Key, c.PortTogglePrefab);
+            stacks.SetValues("Pull Stacks", "Off", "On", () => FlickPullPlugin.PullStacks.Value ? 1f : 0f);
+            stacks.OnChange.AddListener(v => { if (FlickPullPlugin.PullStacks.Value != v) FlickPullPlugin.PullStacks.Value = v; });
+
             var beam = c.PortAddRow(Key, c.PortTogglePrefab);
             beam.SetValues("Show Beam", "Off", "On", () => FlickPullPlugin.ShowBeam.Value ? 1f : 0f);
             beam.OnChange.AddListener(v => { if (FlickPullPlugin.ShowBeam.Value != v) FlickPullPlugin.ShowBeam.Value = v; });
@@ -97,6 +101,7 @@ namespace FlickPull
             dependents.Add(lockTime);
             dependents.Add(minDistance);
             dependents.Add(autoCatch);
+            dependents.Add(stacks);
             dependents.Add(beam);
             dependents.Add(highlight);
             dependents.Add(sound);

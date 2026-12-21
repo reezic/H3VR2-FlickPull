@@ -224,6 +224,22 @@ namespace FlickPull
 
         public static bool CanTryDistantGrab => tryDistantGrab != null;
 
+        // a game method or property by name, no arguments: null if it is missing or throws (cached per type)
+        static readonly Dictionary<string, MethodInfo> calls = new Dictionary<string, MethodInfo>();
+        public static object Call(object o, string name)
+        {
+            if (o == null) return null;
+            string key = o.GetType().FullName + "." + name;
+            if (!calls.TryGetValue(key, out MethodInfo m))
+            {
+                m = o.GetType().GetMethod(name, Any, null, Type.EmptyTypes, null)
+                    ?? o.GetType().GetProperty(name, Any)?.GetGetMethod(true);
+                calls[key] = m;
+            }
+            if (m == null) return null;
+            try { return m.Invoke(o, null); } catch (Exception) { return null; }
+        }
+
         // ---------------------------------------------------------------------------------------------------------
         // the game's members that mention distance grabs, for the report when something is missing
 

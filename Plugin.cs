@@ -36,6 +36,7 @@ namespace FlickPull
         internal static ConfigEntry<float> LockTime;
         internal static ConfigEntry<float> MinDistance;
         internal static ConfigEntry<bool> AutoCatch;
+        internal static ConfigEntry<bool> PullStacks;
         internal static ConfigEntry<bool> ShowBeam;
         internal static ConfigEntry<bool> Highlight;
         internal static ConfigEntry<bool> Sound;
@@ -56,6 +57,8 @@ namespace FlickPull
                     new AcceptableValueRange<float>(0.1f, 1f)));
             AutoCatch = Config.Bind("General", "Auto-Catch", true,
                 "Catch the item when it reaches your hand if grip is still held. Off: squeeze again to catch it yourself.");
+            PullStacks = Config.Bind("General", "Pull Stacks", true,
+                "Pull nearby items of the same kind (loose rounds, for example) along with the one you point at, picked the way the game's own distance grab picks them.");
             ShowBeam = Config.Bind("General", "Show Beam", true, "Draw a line to the item you are pointing at: orange to green while locking, green when ready to pull.");
             Highlight = Config.Bind("General", "Highlight", true, "Tint the item you are pointing at, in the beam's colours.");
             Sound = Config.Bind("General", "Sound", true, "Play the game's distance-grab sound when an item is pulled.");
