@@ -1,0 +1,193 @@
+// Flick Pull: stacks (to-do 7). When the item pulled is one the game grabs as a stack (loose rounds and the like),
+// the rest of the stack, the game's own pick (Throwable.FindMultiGrabCandidates), flies too: each item on its own,
+// a moment after the one before, on its own throw. The hand catches the first; each one after that joins the stack
+// in the hand as it comes close, through the game's own Throwable.TryMultiGrab(hand) (and, if that leaves it out,
+// MultiGrabInstance.Create with the hand). Items that are not caught fly on and land, each on its own.
+
+using System;
+using System.Collections.Generic;
+using Footlong;
+using UnityEngine;
+
+namespace FlickPull
+{
+    public sealed partial class FlickPullBehaviour
+    {
+        const float StackDelay = 0.06f;         // s between one item's launch and the next
+        const float StackSpread = 0.25f;        // m/s of sideways scatter per item, so they do not fly as one
+        const float JoinDistance = 0.2f;        // from the hand to an item: it joins the stack in the hand
+        const int MaxStack = 30;
+
+        sealed class Follower
+        {
+            public Hand owner;
+            public Component throwable;
+            public Interactable item;
+            public Rigidbody body;
+            public Collider[] colliders;
+            public FlightContact contact;
+            public float launchAt, launchedAt, flightTime;
+            public Vector3 gravity, spread;
+            public bool launched, blocked, done;
+        }
+
+        readonly List<Follower> followers = new List<Follower>();
+        static readonly System.Random scatter = new System.Random();
+
+        void LaunchStack(Hand h)
+        {
+            Component main = h.target != null ? (Component)h.target.throwable : null;
+            if (main == null) return;
+            if (!(GameApi.Call(main, "CanMultiGrab") is bool can) || !can) return;
+            if (!(GameApi.Call(main, "FindMultiGrabCandidates") is System.Collections.IList found) || found.Count == 0) return;
+            int n = 0;
+            foreach (object o in found)
+            {
+                if (!(o is Component t) || t == null || ReferenceEquals(t, main) || n >= MaxStack) continue;
+                Interactable it = GameApi.Get(t, "interactable") as Interactable;
+                if (it == null) it = t.GetComponentInParent<Interactable>();
+                Rigidbody body = t.GetComponentInParent<Rigidbody>();
+                if (it == null || body == null || body.isKinematic || it.IsBeingHeld || body == h.body) continue;
+                n++;
+                var side = new Vector3((float)scatter.NextDouble() - 0.5f, (float)scatter.NextDouble() * 0.5f, (float)scatter.NextDouble() - 0.5f);
+                followers.Add(new Follower
+                {
+                    owner = h, throwable = t, item = it, body = body,
+                    colliders = body.GetComponentsInChildren<Collider>(),
+                    launchAt = Time.time + StackDelay * n,
+                    spread = side.normalized * StackSpread,
+                });
+            }
+            if (n > 0) FlickPullPlugin.Log.LogInfo($"stack: {n} more {h.target.name} follow ({found.Count} picked by the game)");
+        }
+
+        void LaunchFollower(Follower f)
+        {
+            Rigidbody b = f.body;
+            Vector3 from = b.worldCenterOfMass;
+            Vector3 to = f.owner.hand.transform.position + Vector3.up * 0.05f;
+            float dist = Vector3.Distance(from, to);
+            f.flightTime = Mathf.Max(0.35f, Mathf.Clamp(0.4f + dist * 0.05f, 0.45f, 1.0f));
+            f.gravity = b.useGravity ? Physics.gravity : Vector3.zero;
+            b.WakeUp();
+            b.linearVelocity = Ballistic(from, to, f.flightTime, f.gravity) + f.spread;
+            b.angularVelocity *= 0.1f;
+            f.launched = true;
+            f.launchedAt = Time.time;
+            f.contact = b.gameObject.GetComponent<FlightContact>();
+            if (f.contact == null) f.contact = b.gameObject.AddComponent<FlightContact>();
+            f.contact.Begin(f.owner.hand, f.item.name);
+        }
+
+        // physics steps: launch each one when its moment comes, then the same light correction as the main item
+        void SteerStack()
+        {
+            for (int i = 0; i < followers.Count; i++)
+            {
+                Follower f = followers[i];
+                if (f.done || f.body == null || f.item == null || f.owner.hand == null) { f.done = true; continue; }
+                if (!f.launched)
+                {
+                    if (Time.time >= f.launchAt)
+                    {
+                        if (f.item.IsBeingHeld || f.body.isKinematic) { f.done = true; continue; }
+                        LaunchFollower(f);
+                    }
+                    continue;
+                }
+                if (f.blocked) continue;
+                if (f.contact != null && f.contact.hit != null) { f.blocked = true; continue; }
+                float remaining = f.flightTime - (Time.time - f.launchedAt);
+                if (remaining < SteerCutoff) continue;
+                Vector3 to = f.owner.hand.transform.position + Vector3.up * 0.05f;
+                Vector3 want = Ballistic(f.body.worldCenterOfMass, to, remaining, f.gravity);
+                f.body.linearVelocity = Vector3.Lerp(f.body.linearVelocity, want, 1f - Mathf.Exp(-SteerRate * Time.fixedDeltaTime));
+            }
+        }
+
+        // frames: catch the ones that reach the hand
+        void StepStack()
+        {
+            for (int i = followers.Count - 1; i >= 0; i--)
+            {
+                Follower f = followers[i];
+                if (!f.done && f.launched && (f.item == null || f.body == null || f.item.IsBeingHeld
+                    || Time.time - f.launchedAt > f.flightTime + 0.6f))
+                    f.done = true;
+                if (!f.done && f.launched && Near(f) && !f.blocked) TryJoin(f);
+                if (f.done)
+                {
+                    if (f.contact != null) f.contact.End();
+                    followers.RemoveAt(i);
+                }
+            }
+        }
+
+        bool Near(Follower f)
+        {
+            Vector3 p = f.owner.hand.transform.position;
+            float best = Vector3.Distance(p, f.body.worldCenterOfMass);
+            if (f.colliders != null)
+                foreach (var c in f.colliders)
+                    if (c != null && c.enabled) best = Mathf.Min(best, Vector3.Distance(p, c.bounds.ClosestPoint(p)));
+            return best < JoinDistance;
+        }
+
+        void TryJoin(Follower f)
+        {
+            InteractionHand hand = f.owner.hand;
+            try
+            {
+                if (!hand.IsHoldingSomething)
+                {
+                    // the first one in: caught like the main item, if the hand still squeezes for it
+                    if (f.owner.phase == Phase.Idle && GripHeld(f.owner) && FlickPullPlugin.AutoCatch.Value)
+                    {
+                        hand.ForceGrab(f.item, NearestGrabPoint(f.item, hand), InteractionHand.GrabInput.Grip);
+                        f.done = true;
+                    }
+                    return;
+                }
+                Interactable held = hand.HoldingInteractable;
+                Component heldThrowable = held != null ? (Component)held.throwable : null;
+                if (heldThrowable == null) return;
+                // the game's own: the held stack takes the items of its kind near it
+                var tryMulti = heldThrowable.GetType().GetMethod("TryMultiGrab", new[] { typeof(InteractionHand) });
+                tryMulti?.Invoke(heldThrowable, new object[] { hand });
+                if (GameApi.Call(f.throwable, "IsMultiGrabChild") is bool inStack && inStack) { f.done = true; return; }
+                // else bundle the held item(s) and this one in the hand, as the game's stack grab does
+                Component made = GameApi.JoinStack(heldThrowable, f.throwable, hand, out string how);
+                bool joined = GameApi.Call(f.throwable, "IsMultiGrabChild") is bool j && j;
+                FlickPullPlugin.Log.LogInfo($"stack: {f.item.name} reached the hand; TryMultiGrab left it out, {how}: joined {joined}");
+                f.done = true;
+            }
+            catch (Exception e)
+            {
+                var inner = e is System.Reflection.TargetInvocationException t && t.InnerException != null ? t.InnerException : e;
+                FlickPullPlugin.Log.LogInfo($"stack: {f.item.name} could not join the stack in the hand ({inner.GetType().Name}: {inner.Message})");
+                f.done = true;
+            }
+        }
+
+        static GrabPoint NearestGrabPoint(Interactable item, InteractionHand hand)
+        {
+            GrabPoint best = null;
+            float bestDist = float.MaxValue;
+            Vector3 p = hand.transform.position;
+            if (item.GrabPoints != null)
+                foreach (GrabPoint gp in item.GrabPoints)
+                {
+                    if (gp == null) continue;
+                    float d = (gp.transform.position - p).sqrMagnitude;
+                    if (d < bestDist) { bestDist = d; best = gp; }
+                }
+            return best;
+        }
+
+        void DropStack()
+        {
+            foreach (Follower f in followers) if (f.contact != null) f.contact.End();
+            followers.Clear();
+        }
+    }
+}

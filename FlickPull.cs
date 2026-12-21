@@ -142,12 +142,13 @@ namespace FlickPull
 
         void FixedUpdate()
         {
-            try { Steer(left); Steer(right); }
+            try { Steer(left); Steer(right); SteerStack(); }
             catch (Exception e) { Report(e, "FixedUpdate"); left.Release(); right.Release(); }
         }
 
         void ResetAll()
         {
+            DropStack();
             foreach (Hand h in new[] { left, right })
                 if (h.hoverHeld) { GameApi.HoldHover(h.hand, false); h.hoverHeld = false; }
             left.Release(); right.Release();
@@ -176,6 +177,7 @@ namespace FlickPull
             right.hand = player.RightInteractionHand;
             StepHand(left);
             StepHand(right);
+            StepStack();
             HoldHover(left);
             HoldHover(right);
         }
@@ -313,7 +315,7 @@ namespace FlickPull
                         HideFeedback(h);
                         if (h.stored != null) StartTakeOut(h);
                         else if (h.snap) Snap(h);
-                        else { if (FlickPullPlugin.PullStacks.Value) GatherStack(h); Launch(h); }
+                        else { Launch(h); if (FlickPullPlugin.PullStacks.Value) LaunchStack(h); }
                     }
                     break;
                 }

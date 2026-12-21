@@ -84,38 +84,6 @@ namespace FlickPull
         // ---------------------------------------------------------------------------------------------------------
         // the flight
 
-        // A stack (loose rounds and the like): the items that come along are the game's own pick,
-        // Throwable.FindMultiGrabCandidates, bundled with the game's MultiGrabInstance.Create (no hand), as a grab of
-        // a stack bundles them. The bundle is what flies, and what is caught.
-        void GatherStack(Hand h)
-        {
-            Component thr = h.target != null ? (Component)h.target.throwable : null;
-            if (thr == null) return;
-            if (!(GameApi.Call(thr, "CanMultiGrab") is bool can) || !can) return;
-            if (!(GameApi.Call(thr, "FindMultiGrabCandidates") is System.Collections.IList found) || found.Count == 0) return;
-            try
-            {
-                Component bundle = GameApi.MakeStack(thr, found, out string how);
-                Interactable it = bundle != null ? bundle.GetComponentInParent<Interactable>() : null;
-                Rigidbody body = bundle != null ? bundle.GetComponentInParent<Rigidbody>() : null;
-                FlickPullPlugin.Log.LogInfo($"stack: {h.target.name} with {found.Count} picked by the game -> {how}; " +
-                    $"bundle {(bundle != null ? bundle.name : "none")}, item {(it != null ? it.name : "none")}, " +
-                    $"body {(body == null ? "none" : body.isKinematic ? "frozen" : "free")}, " +
-                    $"{h.target.name} in it: {GameApi.Call(thr, "IsMultiGrabChild")}");
-                if (it != null && body != null && !body.isKinematic)
-                {
-                    h.target = it;
-                    h.body = body;
-                    h.colliders = body.GetComponentsInChildren<Collider>();
-                }
-            }
-            catch (Exception e)
-            {
-                var inner = e is System.Reflection.TargetInvocationException t && t.InnerException != null ? t.InnerException : e;
-                FlickPullPlugin.Log.LogInfo($"stack: bundling {h.target.name} failed ({inner.GetType().Name}: {inner.Message}); pulling it alone");
-            }
-        }
-
         void Launch(Hand h)
         {
             Rigidbody b = h.body;
